@@ -1,0 +1,17 @@
+import "../src/lib.wang" as mysql;
+
+fn main() {
+    io.println(mysql.quote_string("O'Reilly\\path"));
+    io.println(mysql.quote_identifier("game.player"));
+    io.println(mysql.quote_identifier("select"));
+
+    let q = mysql.select("game.player", ["id", "name"]);
+    q.where("level >= 10");
+    q.order_by("id", "DESC");
+    q.limit(20);
+    io.println(q.build());
+
+    io.println(mysql.insert_into("game.player", ["id", "name"], ["1", "Neko"]));
+    io.println(mysql.update("game.player").set("name", "Mika").where("id = 1").build());
+    io.println(mysql.delete_from("game.player").where("id = 1").build());
+}
