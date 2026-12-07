@@ -26,7 +26,7 @@ pub fn quote_identifier(name: string) -> string {
     }
     let parts: [string] = text.split(".");
     var out: string = "";
-    var i: i64 = 0;
+    var i: int64 = 0;
     while i < parts.len() {
         if i > 0 {
             out += ".";
@@ -43,13 +43,13 @@ pub fn quote_identifier(name: string) -> string {
 }
 
 pub class SelectQuery {
-    table_name: string,
-    columns: List<string>,
-    conditions: List<string>,
-    orders: List<string>,
-    limit_value: i64,
-    offset_value: i64,
-    has_limit: bool,
+    table_name: string;
+    columns: List<string>;
+    conditions: List<string>;
+    orders: List<string>;
+    limit_value: int64;
+    offset_value: int64;
+    has_limit: bool;
 
     pub fn where(condition: string) -> SelectQuery {
         self.conditions.push(condition);
@@ -65,13 +65,13 @@ pub class SelectQuery {
         return self;
     }
 
-    pub fn limit(count: i64) -> SelectQuery {
+    pub fn limit(count: int64) -> SelectQuery {
         self.limit_value = count;
         self.has_limit = true;
         return self;
     }
 
-    pub fn offset(count: i64) -> SelectQuery {
+    pub fn offset(count: int64) -> SelectQuery {
         self.offset_value = count;
         return self;
     }
@@ -81,35 +81,35 @@ pub class SelectQuery {
         if self.columns.len() == 0 {
             out += "*";
         } else {
-            var i: i64 = 0;
+            var i: int64 = 0;
             while i < self.columns.len() {
                 if i > 0 {
                     out += ", ";
                 }
-                out += quote_identifier(self.columns.get(i as i32));
+                out += quote_identifier(self.columns.get(i as int32));
                 i += 1;
             }
         }
         out += " FROM " + quote_identifier(self.table_name);
         if self.conditions.len() > 0 {
             out += " WHERE ";
-            var j: i64 = 0;
+            var j: int64 = 0;
             while j < self.conditions.len() {
                 if j > 0 {
                     out += " AND ";
                 }
-                out += "(" + self.conditions.get(j as i32) + ")";
+                out += "(" + self.conditions.get(j as int32) + ")";
                 j += 1;
             }
         }
         if self.orders.len() > 0 {
             out += " ORDER BY ";
-            var k: i64 = 0;
+            var k: int64 = 0;
             while k < self.orders.len() {
                 if k > 0 {
                     out += ", ";
                 }
-                out += self.orders.get(k as i32);
+                out += self.orders.get(k as int32);
                 k += 1;
             }
         }
@@ -125,7 +125,7 @@ pub class SelectQuery {
 
 pub fn select(table_name: string, columns: [string]) -> SelectQuery {
     let selected: List<string> = list.new();
-    var i: i64 = 0;
+    var i: int64 = 0;
     while i < columns.len() {
         selected.push(columns[i]);
         i += 1;
@@ -146,7 +146,7 @@ pub fn insert_into(table_name: string, columns: [string], values: [string]) -> s
         panic("mysql: columns and values must have the same length");
     }
     var out: string = "INSERT INTO " + quote_identifier(table_name) + " (";
-    var i: i64 = 0;
+    var i: int64 = 0;
     while i < columns.len() {
         if i > 0 {
             out += ", ";
@@ -167,9 +167,9 @@ pub fn insert_into(table_name: string, columns: [string], values: [string]) -> s
 }
 
 pub class UpdateQuery {
-    table_name: string,
-    assignments: List<string>,
-    conditions: List<string>,
+    table_name: string;
+    assignments: List<string>;
+    conditions: List<string>;
 
     pub fn set(column: string, value: string) -> UpdateQuery {
         self.assignments.push(quote_identifier(column) + " = " + quote_string(value));
@@ -186,22 +186,22 @@ pub class UpdateQuery {
             panic("mysql: UPDATE needs at least one SET");
         }
         var out: string = "UPDATE " + quote_identifier(self.table_name) + " SET ";
-        var i: i64 = 0;
+        var i: int64 = 0;
         while i < self.assignments.len() {
             if i > 0 {
                 out += ", ";
             }
-            out += self.assignments.get(i as i32);
+            out += self.assignments.get(i as int32);
             i += 1;
         }
         if self.conditions.len() > 0 {
             out += " WHERE ";
-            var j: i64 = 0;
+            var j: int64 = 0;
             while j < self.conditions.len() {
                 if j > 0 {
                     out += " AND ";
                 }
-                out += "(" + self.conditions.get(j as i32) + ")";
+                out += "(" + self.conditions.get(j as int32) + ")";
                 j += 1;
             }
         }
@@ -215,8 +215,8 @@ pub fn update(table_name: string) -> UpdateQuery {
 }
 
 pub class DeleteQuery {
-    table_name: string,
-    conditions: List<string>,
+    table_name: string;
+    conditions: List<string>;
 
     pub fn where(condition: string) -> DeleteQuery {
         self.conditions.push(condition);
@@ -228,12 +228,12 @@ pub class DeleteQuery {
             panic("mysql: DELETE without WHERE is refused");
         }
         var out: string = "DELETE FROM " + quote_identifier(self.table_name) + " WHERE ";
-        var i: i64 = 0;
+        var i: int64 = 0;
         while i < self.conditions.len() {
             if i > 0 {
                 out += " AND ";
             }
-            out += "(" + self.conditions.get(i as i32) + ")";
+            out += "(" + self.conditions.get(i as int32) + ")";
             i += 1;
         }
         return out;
@@ -245,11 +245,11 @@ pub fn delete_from(table_name: string) -> DeleteQuery {
 }
 
 pub class MySqlConfig {
-    host: string,
-    port: i32,
-    user: string,
-    password: string,
-    database: string,
+    host: string;
+    port: int32;
+    user: string;
+    password: string;
+    database: string;
 
     pub fn dsn() -> string {
         return self.user + "@" + self.host + ":" + to_string(self.port) + "/" + self.database;
@@ -260,7 +260,7 @@ pub class MySqlConfig {
     }
 }
 
-pub fn config(host: string, port: i32, user: string, password: string, database: string) -> MySqlConfig {
+pub fn config(host: string, port: int32, user: string, password: string, database: string) -> MySqlConfig {
     return new MySqlConfig {
         host: host,
         port: port,
