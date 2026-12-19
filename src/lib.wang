@@ -269,3 +269,255 @@ pub fn Config(host: string, port: int32, user: string, password: string, databas
         database: database
     };
 }
+
+// ---------------------------------------------------------------------------
+// Minimal MySQL/MariaDB wire client (COM_QUERY, empty-password auth).
+// Uses Wang's binary-safe Net.TcpSendHex/TcpRecvHex. TLS and prepared
+// statements are intentionally out of scope.
+// ---------------------------------------------------------------------------
+
+fn HexByte(v: int64) -> string {
+    let digits: string = "0123456789abcdef";
+    return digits.Substr(((v % 256) / 16) as int32, 1) + digits.Substr(((v % 256) % 16) as int32, 1);
+}
+
+fn HexVal(c: string) -> int64 {
+    if (c >= "0" && c <= "9") { return c.ToI64(); }
+    if (c == "a") { return 10; }
+    if (c == "b") { return 11; }
+    if (c == "c") { return 12; }
+    if (c == "d") { return 13; }
+    if (c == "e") { return 14; }
+    if (c == "f") { return 15; }
+    return 0;
+}
+
+fn ReadLE(hex: string, char_pos: int64, width: int64) -> int64 {
+    var v: int64 = 0;
+    var i: int64 = width - 1;
+    while (i >= 0) {
+        let hi: int64 = HexVal(hex.Substr((char_pos + i * 2) as int32, 1));
+        let lo: int64 = HexVal(hex.Substr((char_pos + i * 2 + 1) as int32, 1));
+        v = v * 256 + hi * 16 + lo;
+        i -= 1;
+    }
+    return v;
+}
+
+fn LeHex(v: int64, width: int64) -> string {
+    var out: string = "";
+    var x: int64 = v;
+    var i: int64 = 0;
+    while (i < width) {
+        out += HexByte(x % 256);
+        x = x / 256;
+        i += 1;
+    }
+    return out;
+}
+
+fn Packet(seq: int64, payload_hex: string) -> string {
+    return LeHex(payload_hex.Len() / 2, 3) + HexByte(seq) + payload_hex;
+}
+
+fn RecvExactHex(h: int64, n: int64) -> string {
+    var out: string = "";
+    while (out.Len() < n * 2) {
+        let part: string = Net.TcpRecvHex(h, (n - out.Len() / 2) as int32);
+        if (part == "") { break; }
+        out += part;
+    }
+    return out;
+}
+
+fn ReadPacket(h: int64) -> string {
+    let header: string = RecvExactHex(h, 4);
+    if (header.Len() < 8) { Panic("mysql: connection closed"); }
+    let length: int64 = ReadLE(header, 0, 3);
+    if (length == 0) { return ""; }
+    let body_payload: string = RecvExactHex(h, length);
+    if (body_payload.Len() != length * 2) { Panic("mysql: truncated packet"); }
+    return body_payload;
+}
+
+fn ErrorText(payload: string) -> string {
+    if (payload.Len() >= 18 && payload.Substr(6, 2) == "23") {
+        return Crypto.HexDecode(payload.Substr(18, payload.Len() - 18));
+    }
+    if (payload.Len() > 6) { return Crypto.HexDecode(payload.Substr(6, payload.Len() - 6)); }
+    return "mysql error";
+}
+
+fn LenInt(hex: string, pos: int64) -> List<int64> {
+    let first: int64 = ReadLE(hex, pos, 1);
+    let out: List<int64> = List.New();
+    if (first < 251) {
+        out.Push(first);
+        out.Push(pos + 2);
+        return out;
+    }
+    if (first == 252) {
+        out.Push(ReadLE(hex, pos + 2, 2));
+        out.Push(pos + 6);
+        return out;
+    }
+    if (first == 253) {
+        out.Push(ReadLE(hex, pos + 2, 3));
+        out.Push(pos + 8);
+        return out;
+    }
+    if (first == 254) {
+        out.Push(ReadLE(hex, pos + 2, 8));
+        out.Push(pos + 18);
+        return out;
+    }
+    out.Push(-1);
+    out.Push(pos + 2);
+    return out;
+}
+
+fn SkipLenStr(hex: string, pos: int64) -> int64 {
+    let meta: List<int64> = LenInt(hex, pos);
+    let n: int64 = meta.Get(0);
+    let start: int64 = meta.Get(1);
+    if (n < 0) { return start; }
+    return start + n * 2;
+}
+
+fn ReadLenStr(hex: string, pos: int64) -> List<string> {
+    let meta: List<int64> = LenInt(hex, pos);
+    let n: int64 = meta.Get(0);
+    let start: int64 = meta.Get(1);
+    let out: List<string> = List.New();
+    if (n < 0) {
+        out.Push("");
+        out.Push(ToString(start));
+        return out;
+    }
+    out.Push(Crypto.HexDecode(hex.Substr(start as int32, (n * 2) as int32)));
+    out.Push(ToString(start + n * 2));
+    return out;
+}
+
+pub class MySqlRows {
+    Ok: bool;
+    Columns: List<string>;
+    Rows: List<List<string>>;
+    Affected: int64;
+    Error: string;
+}
+
+pub class MySqlClient {
+    handle: int64;
+    connected: bool;
+    host: string;
+    port: int64;
+    user: string;
+    database: string;
+
+    pub fn Connect(host: string, port: int64, user: string, password: string, database: string) -> MySqlClient {
+        let h: int64 = Net.TcpConnect(host + ":" + ToString(port));
+        Net.SetTimeout(h, 5000);
+        let hs: string = ReadPacket(h);
+        if (hs.Len() < 2 || hs.Substr(0, 2) != "0a") {
+            Net.Close(h);
+            Panic("mysql: expected handshake v10");
+        }
+        if (password != "") {
+            Net.Close(h);
+            Panic("mysql: non-empty password auth not implemented (use empty password or TLS tunnel)");
+        }
+        var reserved: string = "";
+        var z: int64 = 0;
+        while (z < 23) { reserved += "00"; z += 1; }
+        // capabilities: LONG_PASSWORD|LONG_FLAG|PROTOCOL_41|TRANSACTIONS|SECURE_CONNECTION|MULTI_RESULTS|PLUGIN_AUTH
+        var response: string = "0da20a00" + "00000001" + "2d" + reserved;
+        response += Crypto.HexEncode(user) + "00";
+        response += "00";
+        response += Crypto.HexEncode(database) + "00";
+        response += Crypto.HexEncode("mysql_native_password") + "00";
+        Net.TcpSendHex(h, Packet(1, response));
+        var reply: string = ReadPacket(h);
+        if (reply != "" && reply.Substr(0, 2) == "fe") {
+            // AuthSwitchRequest (e.g. server asks native password plugin):
+            // empty password is answered with an empty auth payload, seq 3.
+            Net.TcpSendHex(h, Packet(3, ""));
+            reply = ReadPacket(h);
+        }
+        if (reply == "" || reply.Substr(0, 2) == "ff") {
+            Net.Close(h);
+            Panic("mysql auth failed: " + ErrorText(reply));
+        }
+        if (reply.Substr(0, 2) != "00") {
+            Net.Close(h);
+            Panic("mysql: unexpected auth reply");
+        }
+        return new MySqlClient { handle: h, connected: true, host: host, port: port, user: user, database: database };
+    }
+
+    pub fn Exec(sql: string) -> MySqlRows {
+        Net.TcpSendHex(self.handle, Packet(0, "03" + Crypto.HexEncode(sql)));
+        let first: string = ReadPacket(self.handle);
+        if (first == "" || first.Substr(0, 2) == "ff") {
+            return new MySqlRows { Ok: false, Columns: List.New(), Rows: List.New(), Affected: 0, Error: ErrorText(first) };
+        }
+        if (first.Substr(0, 2) == "00") {
+            let affected: int64 = ReadLE(first, 2, 1);
+            return new MySqlRows { Ok: true, Columns: List.New(), Rows: List.New(), Affected: affected, Error: "" };
+        }
+        var table: MySqlRows = new MySqlRows { Ok: true, Columns: List.New(), Rows: List.New(), Affected: 0, Error: "" };
+        let count_meta: List<int64> = LenInt(first, 0);
+        let cols: int64 = count_meta.Get(0);
+        var c: int64 = 0;
+        while (c < cols) {
+            let def: string = ReadPacket(self.handle);
+            var p: int64 = 0;
+            var skip: int64 = 0;
+            while (skip < 4) { p = SkipLenStr(def, p); skip += 1; }
+            let name_meta: List<string> = ReadLenStr(def, p);
+            table.Columns.Push(name_meta.Get(0));
+            c += 1;
+        }
+        // EOF packet after column definitions (CLIENT_DEPRECATE_EOF not negotiated).
+        let col_eof: string = ReadPacket(self.handle);
+        var done: bool = false;
+        while (!done) {
+            let row: string = ReadPacket(self.handle);
+            if (row == "") { break; }
+            if (row.Substr(0, 2) == "ff") {
+                table.Ok = false;
+                table.Error = ErrorText(row);
+                break;
+            }
+            if (row.Substr(0, 2) == "fe" && row.Len() < 18) { done = true; break; }
+            var values: List<string> = List.New();
+            var p: int64 = 0;
+            var k: int64 = 0;
+            while (k < cols) {
+                let cell: List<string> = ReadLenStr(row, p);
+                values.Push(cell.Get(0));
+                p = ParseI64(cell.Get(1));
+                k += 1;
+            }
+            table.Rows.Push(values);
+        }
+        return table;
+    }
+
+    pub fn Query(sql: string) -> MySqlRows {
+        return self.Exec(sql);
+    }
+
+    pub fn Close() -> void {
+        if (self.connected) {
+            Net.TcpSendHex(self.handle, Packet(0, "01"));
+            Net.Close(self.handle);
+            self.connected = false;
+        }
+    }
+}
+
+pub fn Connect(host: string, port: int64, user: string, password: string, database: string) -> MySqlClient {
+    let c: MySqlClient = new MySqlClient { handle: 0, connected: false, host: host, port: port, user: user, database: database };
+    return c.Connect(host, port, user, password, database);
+}
