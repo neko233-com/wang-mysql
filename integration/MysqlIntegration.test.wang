@@ -11,9 +11,18 @@ fn Port() -> int64 {
     return 13306;
 }
 
+fn Password() -> string {
+    let result = Sys.OsEnv("WANG_MYSQL_PASSWORD");
+    if (Json.AsBool(Json.Get(result, "ok"))) {
+        let value = Json.Get(result, "value");
+        if (Json.Type(value) == "string" && Json.AsString(value) != "") { return Json.AsString(value); }
+    }
+    return "wangpass";
+}
+
 @Test
 fn mysql_real_server_round_trip() {
-    let client = mysql.Connect("127.0.0.1", Port(), "root", "", "wang");
+    let client = mysql.Connect("127.0.0.1", Port(), "root", Password(), "wang");
     let ping = client.Exec("SELECT 1 AS answer");
     if(!ping.Ok){ Panic("mysql: "+ping.Error); }
     AssertEq(ping.Columns.Get(0), "answer");

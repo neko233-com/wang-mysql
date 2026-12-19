@@ -19,7 +19,7 @@ returns UTF-8 lossy text and cannot represent MySQL packet payloads safely.
 
 Not implemented:
 
-- MySQL handshake, `mysql_native_password` / `caching_sha2_password`
+- MySQL handshake, `mysql_native_password`（支持空/非空密码与 AuthSwitch），不支持 `caching_sha2_password`
 - Binary protocol packets and prepared statements
 - Result-set decoding, transactions, connection pooling
 - TLS

@@ -316,6 +316,73 @@ fn LeHex(v: int64, width: int64) -> string {
     return out;
 }
 
+
+fn XorTable() -> List<string> {
+    let t: List<string> = List.New();
+    t.Push("0123456789abcdef"); t.Push("1032547698badcfe");
+    t.Push("23016745ab89efcd"); t.Push("32107654ba98fedc");
+    t.Push("45670123cdef89ab"); t.Push("54761032dcfe98ba");
+    t.Push("67452301efcdab89"); t.Push("76543210fedcba98");
+    t.Push("89abcdef01234567"); t.Push("98badcfe10325476");
+    t.Push("ab89efcd23016745"); t.Push("ba98fedc32107654");
+    t.Push("cdef89ab45670123"); t.Push("dcfe98ba54761032");
+    t.Push("efcdab8967452301"); t.Push("fedcba9876543210");
+    return t;
+}
+
+// mysql_native_password: SHA1(password) XOR SHA1(nonce + SHA1(SHA1(password))).
+// password is UTF-8 text; nonce_hex is the 40-char (20-byte) handshake scramble.
+pub fn NativePasswordResponse(password: string, nonce_hex: string) -> string {
+    if (password == "") { return ""; }
+    let h1: string = Crypto.Sha1Hex(Crypto.HexEncode(password));
+    let h2: string = Crypto.Sha1Hex(h1);
+    let h3: string = Crypto.Sha1Hex(nonce_hex.ToLower() + h2);
+    let table: List<string> = XorTable();
+    var out: string = "";
+    var i: int64 = 0;
+    while (i < 40) {
+        let a: int64 = HexVal(h1.Substr(i as int32, 1));
+        let b: int64 = HexVal(h3.Substr(i as int32, 1));
+        out += table.Get(a as int32).Substr(b as int32, 1);
+        i += 1;
+    }
+    return out;
+}
+
+// Extracts auth-plugin-data (20 bytes as hex) from a protocol-10 handshake.
+fn HandshakeScramble(hs: string) -> string {
+    var pos: int64 = 2;
+    while (pos + 1 < hs.Len()) {
+        if (hs.Substr(pos as int32, 2) == "00") { pos += 2; break; }
+        pos += 2;
+    }
+    // connection id (4) + auth part 1 (8) + filler (1) + cap low (2) +
+    // charset (1) + status (2) + cap high (2) + auth len (1) + reserved (10)
+    let auth1_start: int64 = pos + 8;
+    if (auth1_start + 38 > hs.Len()) { return ""; }
+    let auth1: string = hs.Substr(auth1_start as int32, 16);
+    let auth2_start: int64 = auth1_start + 16 + 38;
+    if (auth2_start + 24 > hs.Len()) { return ""; }
+    return (auth1 + hs.Substr(auth2_start as int32, 24)).ToLower();
+}
+
+fn SwitchPluginAndScramble(payload: string) -> List<string> {
+    let out: List<string> = List.New();
+    var pos: int64 = 2;
+    var plugin_hex: string = "";
+    while (pos + 1 < payload.Len()) {
+        let b: string = payload.Substr(pos as int32, 2);
+        if (b == "00") { pos += 2; break; }
+        plugin_hex += b;
+        pos += 2;
+    }
+    out.Push(Crypto.HexDecode(plugin_hex));
+    var nonce: string = payload.Substr(pos as int32, payload.Len() - pos as int32);
+    if (nonce.Len() > 40) { nonce = nonce.Substr(0, 40); }
+    out.Push(nonce.ToLower());
+    return out;
+}
+
 fn Packet(seq: int64, payload_hex: string) -> string {
     return LeHex(payload_hex.Len() / 2, 3) + HexByte(seq) + payload_hex;
 }
@@ -423,25 +490,29 @@ pub class MySqlClient {
             Net.Close(h);
             Panic("mysql: expected handshake v10");
         }
-        if (password != "") {
-            Net.Close(h);
-            Panic("mysql: non-empty password auth not implemented (use empty password or TLS tunnel)");
-        }
+        let scramble: string = HandshakeScramble(hs);
+        let auth_hex: string = NativePasswordResponse(password, scramble);
         var reserved: string = "";
         var z: int64 = 0;
         while (z < 23) { reserved += "00"; z += 1; }
         // capabilities: LONG_PASSWORD|LONG_FLAG|PROTOCOL_41|TRANSACTIONS|SECURE_CONNECTION|MULTI_RESULTS|PLUGIN_AUTH
         var response: string = "0da20a00" + "00000001" + "2d" + reserved;
         response += Crypto.HexEncode(user) + "00";
-        response += "00";
+        if (auth_hex == "") { response += "00"; }
+        else { response += HexByte(auth_hex.Len() / 2) + auth_hex; }
         response += Crypto.HexEncode(database) + "00";
         response += Crypto.HexEncode("mysql_native_password") + "00";
         Net.TcpSendHex(h, Packet(1, response));
         var reply: string = ReadPacket(h);
         if (reply != "" && reply.Substr(0, 2) == "fe") {
-            // AuthSwitchRequest (e.g. server asks native password plugin):
-            // empty password is answered with an empty auth payload, seq 3.
-            Net.TcpSendHex(h, Packet(3, ""));
+            let sw: List<string> = SwitchPluginAndScramble(reply);
+            let plugin: string = sw.Get(0);
+            let nonce: string = sw.Get(1);
+            if (plugin != "mysql_native_password" && plugin != "") {
+                Net.Close(h);
+                Panic("mysql: unsupported auth plugin: " + plugin);
+            }
+            Net.TcpSendHex(h, Packet(3, NativePasswordResponse(password, nonce)));
             reply = ReadPacket(h);
         }
         if (reply == "" || reply.Substr(0, 2) == "ff") {
