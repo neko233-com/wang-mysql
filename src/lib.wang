@@ -5,37 +5,37 @@
 // returns UTF-8 lossy strings, which cannot represent MySQL packet payloads.
 // See README.md for the exact boundary and the planned protocol steps.
 
-pub fn escape_string(text: string) -> string {
+pub fn EscapeString(text: string) -> string {
     var out: string = text;
-    out = out.replace("\\", "\\\\");
-    out = out.replace("'", "''");
-    out = out.replace("\r", "\\r");
-    out = out.replace("\n", "\\n");
-    out = out.replace("\t", "\\t");
+    out = out.Replace("\\", "\\\\");
+    out = out.Replace("'", "''");
+    out = out.Replace("\r", "\\r");
+    out = out.Replace("\n", "\\n");
+    out = out.Replace("\t", "\\t");
     return out;
 }
 
-pub fn quote_string(text: string) -> string {
-    return "'" + escape_string(text) + "'";
+pub fn QuoteString(text: string) -> string {
+    return "'" + EscapeString(text) + "'";
 }
 
-pub fn quote_identifier(name: string) -> string {
-    let text: string = name.trim();
-    if text == "*" {
+pub fn QuoteIdentifier(name: string) -> string {
+    let text: string = name.Trim();
+    if (text == "*") {
         return "*";
     }
-    let parts: [string] = text.split(".");
+    let parts: [string] = text.Split(".");
     var out: string = "";
     var i: int64 = 0;
-    while i < parts.len() {
-        if i > 0 {
+    while (i < parts.Len()) {
+        if (i > 0) {
             out += ".";
         }
-        let part: string = parts[i].trim();
-        if part == "*" {
+        let part: string = parts[i].Trim();
+        if (part == "*") {
             out += "*";
         } else {
-            out += "`" + part.replace("`", "``") + "`";
+            out += "`" + part.Replace("`", "``") + "`";
         }
         i += 1;
     }
@@ -51,116 +51,116 @@ pub class SelectQuery {
     offset_value: int64;
     has_limit: bool;
 
-    pub fn where(condition: string) -> SelectQuery {
-        self.conditions.push(condition);
+    pub fn Where(condition: string) -> SelectQuery {
+        self.conditions.Push(condition);
         return self;
     }
 
-    pub fn order_by(column: string, direction: string) -> SelectQuery {
-        var dir: string = direction.trim().to_upper();
-        if dir != "ASC" && dir != "DESC" {
+    pub fn OrderBy(column: string, direction: string) -> SelectQuery {
+        var dir: string = direction.Trim().ToUpper();
+        if (dir != "ASC" && dir != "DESC") {
             dir = "ASC";
         }
-        self.orders.push(quote_identifier(column) + " " + dir);
+        self.orders.Push(QuoteIdentifier(column) + " " + dir);
         return self;
     }
 
-    pub fn limit(count: int64) -> SelectQuery {
+    pub fn Limit(count: int64) -> SelectQuery {
         self.limit_value = count;
         self.has_limit = true;
         return self;
     }
 
-    pub fn offset(count: int64) -> SelectQuery {
+    pub fn Offset(count: int64) -> SelectQuery {
         self.offset_value = count;
         return self;
     }
 
-    pub fn build() -> string {
+    pub fn Build() -> string {
         var out: string = "SELECT ";
-        if self.columns.len() == 0 {
+        if (self.columns.Len() == 0) {
             out += "*";
         } else {
             var i: int64 = 0;
-            while i < self.columns.len() {
-                if i > 0 {
+            while (i < self.columns.Len()) {
+                if (i > 0) {
                     out += ", ";
                 }
-                out += quote_identifier(self.columns.get(i as int32));
+                out += QuoteIdentifier(self.columns.Get(i as int32));
                 i += 1;
             }
         }
-        out += " FROM " + quote_identifier(self.table_name);
-        if self.conditions.len() > 0 {
+        out += " FROM " + QuoteIdentifier(self.table_name);
+        if (self.conditions.Len() > 0) {
             out += " WHERE ";
             var j: int64 = 0;
-            while j < self.conditions.len() {
-                if j > 0 {
+            while (j < self.conditions.Len()) {
+                if (j > 0) {
                     out += " AND ";
                 }
-                out += "(" + self.conditions.get(j as int32) + ")";
+                out += "(" + self.conditions.Get(j as int32) + ")";
                 j += 1;
             }
         }
-        if self.orders.len() > 0 {
+        if (self.orders.Len() > 0) {
             out += " ORDER BY ";
             var k: int64 = 0;
-            while k < self.orders.len() {
-                if k > 0 {
+            while (k < self.orders.Len()) {
+                if (k > 0) {
                     out += ", ";
                 }
-                out += self.orders.get(k as int32);
+                out += self.orders.Get(k as int32);
                 k += 1;
             }
         }
-        if self.has_limit {
-            out += " LIMIT " + to_string(self.limit_value);
-            if self.offset_value > 0 {
-                out += " OFFSET " + to_string(self.offset_value);
+        if (self.has_limit) {
+            out += " LIMIT " + ToString(self.limit_value);
+            if (self.offset_value > 0) {
+                out += " OFFSET " + ToString(self.offset_value);
             }
         }
         return out;
     }
 }
 
-pub fn select(table_name: string, columns: [string]) -> SelectQuery {
-    let selected: List<string> = list.new();
+pub fn Select(table_name: string, columns: [string]) -> SelectQuery {
+    let selected: List<string> = List.New();
     var i: int64 = 0;
-    while i < columns.len() {
-        selected.push(columns[i]);
+    while (i < columns.Len()) {
+        selected.Push(columns[i]);
         i += 1;
     }
     return new SelectQuery {
         table_name: table_name,
         columns: selected,
-        conditions: list.new(),
-        orders: list.new(),
+        conditions: List.New(),
+        orders: List.New(),
         limit_value: 0,
         offset_value: 0,
         has_limit: false
     };
 }
 
-pub fn insert_into(table_name: string, columns: [string], values: [string]) -> string {
-    if columns.len() != values.len() {
-        panic("mysql: columns and values must have the same length");
+pub fn InsertInto(table_name: string, columns: [string], values: [string]) -> string {
+    if (columns.Len() != values.Len()) {
+        Panic("mysql: columns and values must have the same length");
     }
-    var out: string = "INSERT INTO " + quote_identifier(table_name) + " (";
+    var out: string = "INSERT INTO " + QuoteIdentifier(table_name) + " (";
     var i: int64 = 0;
-    while i < columns.len() {
-        if i > 0 {
+    while (i < columns.Len()) {
+        if (i > 0) {
             out += ", ";
         }
-        out += quote_identifier(columns[i]);
+        out += QuoteIdentifier(columns[i]);
         i += 1;
     }
     out += ") VALUES (";
     i = 0;
-    while i < values.len() {
-        if i > 0 {
+    while (i < values.Len()) {
+        if (i > 0) {
             out += ", ";
         }
-        out += quote_string(values[i]);
+        out += QuoteString(values[i]);
         i += 1;
     }
     return out + ")";
@@ -171,37 +171,37 @@ pub class UpdateQuery {
     assignments: List<string>;
     conditions: List<string>;
 
-    pub fn set(column: string, value: string) -> UpdateQuery {
-        self.assignments.push(quote_identifier(column) + " = " + quote_string(value));
+    pub fn Set(column: string, value: string) -> UpdateQuery {
+        self.assignments.Push(QuoteIdentifier(column) + " = " + QuoteString(value));
         return self;
     }
 
-    pub fn where(condition: string) -> UpdateQuery {
-        self.conditions.push(condition);
+    pub fn Where(condition: string) -> UpdateQuery {
+        self.conditions.Push(condition);
         return self;
     }
 
-    pub fn build() -> string {
-        if self.assignments.len() == 0 {
-            panic("mysql: UPDATE needs at least one SET");
+    pub fn Build() -> string {
+        if (self.assignments.Len() == 0) {
+            Panic("mysql: UPDATE needs at least one SET");
         }
-        var out: string = "UPDATE " + quote_identifier(self.table_name) + " SET ";
+        var out: string = "UPDATE " + QuoteIdentifier(self.table_name) + " SET ";
         var i: int64 = 0;
-        while i < self.assignments.len() {
-            if i > 0 {
+        while (i < self.assignments.Len()) {
+            if (i > 0) {
                 out += ", ";
             }
-            out += self.assignments.get(i as int32);
+            out += self.assignments.Get(i as int32);
             i += 1;
         }
-        if self.conditions.len() > 0 {
+        if (self.conditions.Len() > 0) {
             out += " WHERE ";
             var j: int64 = 0;
-            while j < self.conditions.len() {
-                if j > 0 {
+            while (j < self.conditions.Len()) {
+                if (j > 0) {
                     out += " AND ";
                 }
-                out += "(" + self.conditions.get(j as int32) + ")";
+                out += "(" + self.conditions.Get(j as int32) + ")";
                 j += 1;
             }
         }
@@ -209,39 +209,39 @@ pub class UpdateQuery {
     }
 }
 
-pub fn update(table_name: string) -> UpdateQuery {
-    let assignments: List<string> = list.new();
-    return new UpdateQuery { table_name: table_name, assignments: assignments, conditions: list.new() };
+pub fn Update(table_name: string) -> UpdateQuery {
+    let assignments: List<string> = List.New();
+    return new UpdateQuery { table_name: table_name, assignments: assignments, conditions: List.New() };
 }
 
 pub class DeleteQuery {
     table_name: string;
     conditions: List<string>;
 
-    pub fn where(condition: string) -> DeleteQuery {
-        self.conditions.push(condition);
+    pub fn Where(condition: string) -> DeleteQuery {
+        self.conditions.Push(condition);
         return self;
     }
 
-    pub fn build() -> string {
-        if self.conditions.len() == 0 {
-            panic("mysql: DELETE without WHERE is refused");
+    pub fn Build() -> string {
+        if (self.conditions.Len() == 0) {
+            Panic("mysql: DELETE without WHERE is refused");
         }
-        var out: string = "DELETE FROM " + quote_identifier(self.table_name) + " WHERE ";
+        var out: string = "DELETE FROM " + QuoteIdentifier(self.table_name) + " WHERE ";
         var i: int64 = 0;
-        while i < self.conditions.len() {
-            if i > 0 {
+        while (i < self.conditions.Len()) {
+            if (i > 0) {
                 out += " AND ";
             }
-            out += "(" + self.conditions.get(i as int32) + ")";
+            out += "(" + self.conditions.Get(i as int32) + ")";
             i += 1;
         }
         return out;
     }
 }
 
-pub fn delete_from(table_name: string) -> DeleteQuery {
-    return new DeleteQuery { table_name: table_name, conditions: list.new() };
+pub fn DeleteFrom(table_name: string) -> DeleteQuery {
+    return new DeleteQuery { table_name: table_name, conditions: List.New() };
 }
 
 pub class MySqlConfig {
@@ -251,16 +251,16 @@ pub class MySqlConfig {
     password: string;
     database: string;
 
-    pub fn dsn() -> string {
-        return self.user + "@" + self.host + ":" + to_string(self.port) + "/" + self.database;
+    pub fn Dsn() -> string {
+        return self.user + "@" + self.host + ":" + ToString(self.port) + "/" + self.database;
     }
 
-    pub fn is_password_set() -> bool {
+    pub fn IsPasswordSet() -> bool {
         return self.password != "";
     }
 }
 
-pub fn config(host: string, port: int32, user: string, password: string, database: string) -> MySqlConfig {
+pub fn Config(host: string, port: int32, user: string, password: string, database: string) -> MySqlConfig {
     return new MySqlConfig {
         host: host,
         port: port,
