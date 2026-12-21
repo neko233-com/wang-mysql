@@ -1,5 +1,7 @@
 # wang-mysql
 
+English | [简体中文](README-CN.md)
+
 MySQL SQL builders and protocol groundwork for Wang.
 
 This repository is intentionally marked **partial**. The wire client is not
@@ -19,7 +21,7 @@ returns UTF-8 lossy text and cannot represent MySQL packet payloads safely.
 
 Not implemented:
 
-- MySQL handshake, `mysql_native_password`（支持空/非空密码与 AuthSwitch），不支持 `caching_sha2_password`
+- MySQL handshake and `mysql_native_password` (empty and non-empty passwords, AuthSwitch supported); `caching_sha2_password` is not supported
 - Binary protocol packets and prepared statements
 - Result-set decoding, transactions, connection pooling
 - TLS
