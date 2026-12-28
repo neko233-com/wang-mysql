@@ -51,11 +51,13 @@ pub class SelectQuery {
     offset_value: int64;
     has_limit: bool;
 
+    @ReturnsSelf
     pub fn Where(condition: string) -> SelectQuery {
         self.conditions.Push(condition);
         return self;
     }
 
+    @ReturnsSelf
     pub fn OrderBy(column: string, direction: string) -> SelectQuery {
         var dir: string = direction.Trim().ToUpper();
         if (dir != "ASC" && dir != "DESC") {
@@ -65,12 +67,14 @@ pub class SelectQuery {
         return self;
     }
 
+    @ReturnsSelf
     pub fn Limit(count: int64) -> SelectQuery {
         self.limit_value = count;
         self.has_limit = true;
         return self;
     }
 
+    @ReturnsSelf
     pub fn Offset(count: int64) -> SelectQuery {
         self.offset_value = count;
         return self;
@@ -171,11 +175,13 @@ pub class UpdateQuery {
     assignments: List<string>;
     conditions: List<string>;
 
+    @ReturnsSelf
     pub fn Set(column: string, value: string) -> UpdateQuery {
         self.assignments.Push(QuoteIdentifier(column) + " = " + QuoteString(value));
         return self;
     }
 
+    @ReturnsSelf
     pub fn Where(condition: string) -> UpdateQuery {
         self.conditions.Push(condition);
         return self;
@@ -218,6 +224,7 @@ pub class DeleteQuery {
     table_name: string;
     conditions: List<string>;
 
+    @ReturnsSelf
     pub fn Where(condition: string) -> DeleteQuery {
         self.conditions.Push(condition);
         return self;
@@ -474,6 +481,51 @@ pub class MySqlRows {
     Error: string;
 }
 
+// Bounded length-encoded integers in an OK packet. SQL NULL and unsigned
+// values exceeding the signed public result range are explicit errors.
+class DecodedLength {
+    Ok: bool;
+    Value: int64;
+    Next: int64;
+}
+
+fn InvalidLength() -> DecodedLength {
+    return new DecodedLength { Ok: false, Value: 0, Next: 0 };
+}
+
+fn DecodeLength(payload: string, offset: int64) -> DecodedLength {
+    if (offset < 0 || offset + 2 > payload.Len()) { return InvalidLength(); }
+    var first: int64 = ReadLE(payload, offset, 1);
+    if (first < 251) { return new DecodedLength { Ok: true, Value: first, Next: offset + 2 }; }
+    var width: int64 = 0;
+    if (first == 252) { width = 2; }
+    if (first == 253) { width = 3; }
+    if (first == 254) { width = 8; }
+    if (width == 0 || offset + 2 + width * 2 > payload.Len()) { return InvalidLength(); }
+    if (width == 8 && ReadLE(payload, offset + 16, 1) >= 128) { return InvalidLength(); }
+    return new DecodedLength { Ok: true, Value: ReadLE(payload, offset + 2, width), Next: offset + 2 + width * 2 };
+}
+
+fn QueryFailure(message: string) -> MySqlRows {
+    return new MySqlRows { Ok: false, Columns: List.New(), Rows: List.New(), Affected: 0, Error: message };
+}
+
+pub fn DecodeOkPacket(payload: string) -> MySqlRows {
+    if (payload.Len() < 14 || payload.Len() % 2 != 0 || payload.Substr(0, 2) != "00") { return QueryFailure("malformed MySQL OK packet"); }
+    var offset: int32 = 0;
+    while (offset < payload.Len()) {
+        var character = payload.Substr(offset, 1);
+        if (!(character >= "0" && character <= "9") && !(character >= "a" && character <= "f")) { return QueryFailure("malformed MySQL OK packet hex"); }
+        offset += 1;
+    }
+    var affected = DecodeLength(payload, 2);
+    if (!affected.Ok) { return QueryFailure("invalid affected rows length integer"); }
+    var insertId = DecodeLength(payload, affected.Next);
+    // PROTOCOL_41 always includes two status and two warning bytes.
+    if (!insertId.Ok || insertId.Next + 8 > payload.Len()) { return QueryFailure("invalid MySQL OK packet metadata"); }
+    return new MySqlRows { Ok: true, Columns: List.New(), Rows: List.New(), Affected: affected.Value, Error: "" };
+}
+
 pub class MySqlClient {
     handle: int64;
     connected: bool;
@@ -527,14 +579,24 @@ pub class MySqlClient {
     }
 
     pub fn Exec(sql: string) -> MySqlRows {
-        Net.TcpSendHex(self.handle, Packet(0, "03" + Crypto.HexEncode(sql)));
+        if (!self.connected) { return QueryFailure("MySQL connection closed"); }
+        var wire = Packet(0, "03" + Crypto.HexEncode(sql));
+        if (Net.TcpSendHex(self.handle, wire) != wire.Len() / 2) {
+            Net.Close(self.handle);
+            self.connected = false;
+            return QueryFailure("MySQL short command write");
+        }
         let first: string = ReadPacket(self.handle);
         if (first == "" || first.Substr(0, 2) == "ff") {
             return new MySqlRows { Ok: false, Columns: List.New(), Rows: List.New(), Affected: 0, Error: ErrorText(first) };
         }
         if (first.Substr(0, 2) == "00") {
-            let affected: int64 = ReadLE(first, 2, 1);
-            return new MySqlRows { Ok: true, Columns: List.New(), Rows: List.New(), Affected: affected, Error: "" };
+            var result = DecodeOkPacket(first);
+            if (!result.Ok) {
+                Net.Close(self.handle);
+                self.connected = false;
+            }
+            return result;
         }
         var table: MySqlRows = new MySqlRows { Ok: true, Columns: List.New(), Rows: List.New(), Affected: 0, Error: "" };
         let count_meta: List<int64> = LenInt(first, 0);

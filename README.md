@@ -2,61 +2,31 @@
 
 English | [简体中文](README-CN.md)
 
-MySQL SQL builders and protocol groundwork for Wang.
+MySQL SQL builders and partial text-protocol client for Wang. The current wire implementation uses binary-safe hex packets, not lossy TCP text. It is not a production driver.
 
-This repository is intentionally marked **partial**. The wire client is not
-claimed until Wang has a binary-safe `bytes` value; `net.tcp_recv` currently
-returns UTF-8 lossy text and cannot represent MySQL packet payloads safely.
+## Supported scope
 
-## What works today
+- `EscapeString`, `QuoteString`, `QuoteIdentifier`; `Select`, `InsertInto`, `Update`, `DeleteFrom` SQL builders. Inputs to `Where` are trusted SQL fragments, not untrusted values. These helpers are not a replacement for server-side parameter binding.
+- `Connect`, `Exec`, `Query`, `Close`: protocol-10 handshake with `mysql_native_password` and AuthSwitch, plaintext TCP, text query/result-set groundwork.
+- `DecodeOkPacket`: checked protocol-41 OK packet decoder. `Affected` is an exact signed 64-bit count (including length-encoded 2/3/8-byte representations); NULL/reserved tags, malformed hex, truncation and overflow are rejected. A malformed OK reply invalidates the connection, and later commands return an error. Short writes invalidate the connection as well.
+- Fluent builder receiver ownership explicitly marked `@ReturnsSelf`.
 
-- `escape_string`, `quote_string`, `quote_identifier` (dotted identifiers)
-- `SELECT` builder: columns, `WHERE`, `ORDER BY`, `LIMIT`, `OFFSET`
-- `INSERT`, `UPDATE`, `DELETE` builders; `DELETE` without `WHERE` is refused
-- `MySqlConfig` DSN value object
-- Deterministic SQL output suitable for logging and tests
-- SQL builders pass both the interpreter and AOT smoke; the wire client does not exist yet
-
-## Status: partial
-
-Not implemented:
-
-- MySQL handshake and `mysql_native_password` (empty and non-empty passwords, AuthSwitch supported); `caching_sha2_password` is not supported
-- Binary protocol packets and prepared statements
-- Result-set decoding, transactions, connection pooling
-- TLS
-
-Those require a first-class `bytes` value (or a native host extension) so that
-NUL bytes and invalid UTF-8 are preserved. The SQL builders do not pretend to
-be a client.
+Unsupported/unverified: TLS, `caching_sha2_password`, binary prepared statements, server-side parameter binding, SQL NULL distinction in text rows, comprehensive hostile-packet and partial-read recovery, connection pooling, multiple result sets, and production server/version compatibility. The current text client has panic paths on malformed/truncated transport packets and is only appropriate for trusted isolated connections. Do not use the raw SQL API with untrusted fragments. Do not log DSNs containing credentials.
 
 ## Use
-
-```toml
-[dependencies]
-mysql = { git = "https://github.com/neko233-com/wang-mysql", tag = "v0.1.0-alpha.1" }
-```
 
 ```wang
 import mysql;
 
 fn main() {
-    let query = mysql.select("game.player", ["id", "name"]);
-    query.where("level >= 10");
-    query.order_by("id", "DESC");
-    query.limit(20);
-    io.println(query.build());
+    var query = mysql.Select("game.player", ["id", "name"]);
+    query.Where("level >= 10");
+    query.OrderBy("id", "DESC");
+    query.Limit(20);
+    Io.Println(query.Build());
 }
 ```
 
-## Test
+## Verification
 
-```powershell
-wang test tests/test_mysql.wang -j 4
-wang run tests/smoke.wang
-wang build --target native tests/smoke.wang -o build/aot-mysql
-build/aot-mysql/smoke.exe
-```
-
-The last two commands verify the SQL builders under AOT; they do not exercise a
-network connection.
+Wang 1.0.9 macOS arm64: `wang test tests -j 1 --strict` and `wang test tests --native -j 1 --strict` pass five tests each. The native group covers offline decoding/builders, not network execution. A single ephemeral localhost MySQL protocol fixture exercised `integration/OkPacketLoopback.wang`: native-password handshake with empty fixture password, exact query bytes, 70,000 affected rows, malformed OK rejection, connection close and subsequent command rejection. The fixture did not connect to a real MySQL server; `integration/MysqlIntegration.test.wang` requires a separate explicitly provisioned real server and is excluded from the offline group.

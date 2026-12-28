@@ -29,3 +29,18 @@ fn native_password_scramble_matches_reference_vector() {
     AssertEq(mysql.NativePasswordResponse("secret", "0102030405060708090a0b0c0d0e0f1011121314"), "b32bb3a583e1340c0a1108d58b1be49781ad8c2f");
     AssertEq(mysql.NativePasswordResponse("", "0102030405060708090a0b0c0d0e0f1011121314"), "");
 }
+
+@Test
+fn DecodeLengthEncodedAffectedRows() {
+    AssertEq(mysql.DecodeOkPacket("00fa0002000000").Affected, 250);
+    AssertEq(mysql.DecodeOkPacket("00fc2c010002000000").Affected, 300);
+    AssertEq(mysql.DecodeOkPacket("00fd7011010002000000").Affected, 70000);
+    AssertEq(mysql.DecodeOkPacket("00feffffffffffffff7f0002000000").Affected, 9223372036854775807);
+    Assert(!mysql.DecodeOkPacket("00fe00000000000000800002000000").Ok);
+    Assert(!mysql.DecodeOkPacket("00fc01").Ok);
+    Assert(!mysql.DecodeOkPacket("00fb0002000000").Ok);
+    Assert(!mysql.DecodeOkPacket("00ff0002000000").Ok);
+    Assert(!mysql.DecodeOkPacket("00xx0002000000").Ok);
+    Assert(!mysql.DecodeOkPacket("00fa00").Ok);
+    Assert(!mysql.DecodeOkPacket("ff0000").Ok);
+}

@@ -1,0 +1,14 @@
+import "../src/lib.wang" as mysql;
+
+fn main() {
+    var args = Os.Args();
+    var client = mysql.Connect("127.0.0.1", ParseI64(args.Get(0)), "fixture", "", "fixture");
+    var changed = client.Exec("UPDATE fixture SET value=1");
+    Assert(changed.Ok);
+    AssertEq(changed.Affected, 70000);
+    var malformed = client.Exec("UPDATE fixture SET value=2");
+    Assert(!malformed.Ok);
+    Assert(!client.Exec("UPDATE fixture SET value=3").Ok);
+    client.Close();
+    Io.Println("MySQL OK packet loopback passed");
+}
