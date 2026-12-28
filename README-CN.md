@@ -11,8 +11,18 @@ Wang MySQL SQL 构造器与部分文本协议客户端，使用十六进制形�
 - `DecodeOkPacket`：校验 protocol-41 OK 包，`Affected` 精确支持带长度编码的 2/3/8 字节有符号 64 位计数，拒绝 NULL、保留标签、非法十六进制、截断和溢出。收到非法 OK 包或发生短写后主动关闭连接，拒绝后续命令。
 - 链式构造器明确标记 `@ReturnsSelf` 所有权约定。
 
-尚未支持或验证：TLS、`caching_sha2_password`、二进制预处理语句、服务端参数绑定、文本结果区分 NULL、全面异常包/不完整网络读恢复、连接池、多结果集及生产环境兼容性。现有客户端仍有畸形或截断网络包触发 panic 的路径，仅用于可信隔离连接。不接收不可信 SQL 片段，不记录含密码 DSN。
+尚未支持或验证：TLS、`caching_sha2_password`、二进制预处理结果集、可长期复用的 statement handle、文本结果区分 NULL、全面异常包/不完整网络读恢复、连接池、多结果集及生产环境兼容性。现有客户端仍有畸形或截断网络包触发 panic 的路径，仅用于可信隔离连接。不接收不可信 SQL 片段，不记录含密码 DSN。
 
 ## 验证
 
 Wang 1.0.9（macOS arm64）：`wang test tests -j 1 --strict` 与 `wang test tests --native -j 1 --strict` 各 5 项通过；native 只验证离线逻辑。一次独立 localhost 模拟协议测试使用 `integration/OkPacketLoopback.wang`，验证空密码握手、精确请求字节、70000 行受影响、非法 OK 包拒绝并关闭连接。本轮没有实际 MySQL 服务或 TLS 验收。真实服务集成测试需单独配置，未纳入以上离线组。
+
+## 预处理 DML 与事务生命周期
+
+`ExecPrepared(sql, parameters)` 实际发送 COM_STMT_PREPARE / COM_STMT_EXECUTE /
+COM_STMT_CLOSE；支持以 INSERT/UPDATE/DELETE/REPLACE 关键字开头的可信模板和位置 `?`。
+`TextParameter`、`Int64Parameter`、`BoolParameter`、`NullParameter` 组成参数列表，二进制绑定，不拼接 SQL。支持零参数写操作。限制 SQL 64 KiB、最多 128 参数、单文本 64 KiB、编码值合计 1 MiB。服务器参数数目须匹配；有结果集的预处理语句读完有限元数据后拒绝而不执行。正确服务器错误/参数数目不匹配会释放 statement，可继续使用连接；检测到帧错误、短写或执行后的意外结果关闭连接，写入结果不确定时不能自动重试。暂不支持二进制结果集、长数据 streaming、生成 ID、cursor、statement cache。
+
+`Begin()`、`Commit()`、`Rollback()` 发送固定事务 SQL；不会隐式重试或提交。事务型存储（本轮 MariaDB InnoDB）在关闭连接时回滚未提交操作，不会撤销已提交事务或自动提交 DDL。Wang 当前二进制 TCP API 在部分网络异常仍可能 panic，明确的校验错误路径与短写可关闭连接，但任意网络异常不能宣称无 trap。TLS 和现代 MySQL 认证仍未支持。
+
+Wang 1.0.9 macOS arm64：定向 VM/Native 各 6/6；`integration/PreparedDml.wang` 严格所有权检查通过。实际隔离 MariaDB 11 ARM64 验证注入形态 Unicode 文本、负 Int64、BOOL、NULL、影响行数、错误/数目不匹配后的继续使用、显式回滚、提交、关闭连接回滚。fixture 仅允许显式自有随机本地端口与临时测试凭据，禁止指向现有数据库；未验证 Oracle MySQL、TLS、Native 实际服务或任意网络异常恢复。

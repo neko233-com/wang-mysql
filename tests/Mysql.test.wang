@@ -44,3 +44,22 @@ fn DecodeLengthEncodedAffectedRows() {
     Assert(!mysql.DecodeOkPacket("00fa00").Ok);
     Assert(!mysql.DecodeOkPacket("ff0000").Ok);
 }
+
+@Test
+fn PreparedParameterPayloadsUseBinaryBinding() {
+    var parameters: List<mysql.PreparedParameter> = List.New();
+    parameters.Push(mysql.TextParameter("a'\\茶"));
+    parameters.Push(mysql.Int64Parameter(-1));
+    parameters.Push(mysql.NullParameter());
+    parameters.Push(mysql.BoolParameter(true));
+    var result = mysql.BuildPreparedExecute(42, parameters);
+    Assert(result.Ok);
+    AssertEq(result.Hex, "172a00000000010000000401fd000800060001000661275ce88cb6ffffffffffffffff01");
+    var none: List<mysql.PreparedParameter> = List.New();
+    AssertEq(mysql.BuildPreparedExecute(1, none).Hex, "17010000000001000000");
+    Assert(!mysql.BuildPreparedExecute(-1, none).Ok);
+    var nine: List<mysql.PreparedParameter> = List.New();
+    var index: int32 = 0;
+    while (index < 9) { if (index == 8) { nine.Push(mysql.NullParameter()); } else { nine.Push(mysql.BoolParameter(false)); } index += 1; }
+    Assert(mysql.BuildPreparedExecute(1, nine).Hex.StartsWith("17010000000001000000000101"));
+}

@@ -278,9 +278,9 @@ pub fn Config(host: string, port: int32, user: string, password: string, databas
 }
 
 // ---------------------------------------------------------------------------
-// Minimal MySQL/MariaDB wire client (COM_QUERY, empty-password auth).
+// Minimal MySQL/MariaDB wire client (COM_QUERY, mysql_native_password).
 // Uses Wang's binary-safe Net.TcpSendHex/TcpRecvHex. TLS and prepared
-// statements are intentionally out of scope.
+// result sets are not supported; prepared DML is handled separately.
 // ---------------------------------------------------------------------------
 
 fn HexByte(v: int64) -> string {
@@ -526,6 +526,102 @@ pub fn DecodeOkPacket(payload: string) -> MySqlRows {
     return new MySqlRows { Ok: true, Columns: List.New(), Rows: List.New(), Affected: affected.Value, Error: "" };
 }
 
+// One-shot COM_STMT_EXECUTE parameter codec. The server binds values to '?'.
+pub class PreparedParameter {
+    Kind: string;
+    Text: string;
+    Integer: int64;
+    Boolean: bool;
+}
+
+pub fn TextParameter(value: string) -> PreparedParameter { return new PreparedParameter { Kind: "text", Text: value, Integer: 0, Boolean: false }; }
+pub fn Int64Parameter(value: int64) -> PreparedParameter { return new PreparedParameter { Kind: "int64", Text: "", Integer: value, Boolean: false }; }
+pub fn BoolParameter(value: bool) -> PreparedParameter { return new PreparedParameter { Kind: "bool", Text: "", Integer: 0, Boolean: value }; }
+pub fn NullParameter() -> PreparedParameter { return new PreparedParameter { Kind: "null", Text: "", Integer: 0, Boolean: false }; }
+
+pub class PreparedPayload {
+    Ok: bool;
+    Hex: string;
+    Error: string;
+}
+
+fn InvalidPrepared(error: string) -> PreparedPayload {
+    return new PreparedPayload { Ok: false, Hex: "", Error: error };
+}
+
+fn SignedLe(value: int64) -> string {
+    var out = "";
+    var remaining = value;
+    var index: int32 = 0;
+    while (index < 8) {
+        var octet = (remaining % 256 + 256) % 256;
+        out += HexByte(octet);
+        remaining = (remaining - octet) / 256;
+        index += 1;
+    }
+    return out;
+}
+
+fn EncodeLength(value: int64) -> string {
+    if (value < 251) { return HexByte(value); }
+    if (value <= 65535) { return "fc" + LeHex(value, 2); }
+    return "fd" + LeHex(value, 3);
+}
+
+pub fn BuildPreparedExecute(statementId: int64, parameters: List<PreparedParameter>) -> PreparedPayload {
+    if (statementId < 0 || statementId > 4294967295 || parameters.Len() > 128) { return InvalidPrepared("invalid prepared statement or parameter count"); }
+    var header = "17" + LeHex(statementId, 4) + "0001000000";
+    if (parameters.Len() == 0) { return new PreparedPayload { Ok: true, Hex: header, Error: "" }; }
+    var bitmap = "";
+    var types = "";
+    var values = "";
+    var index: int32 = 0;
+    var mask: int64 = 0;
+    var bit: int64 = 1;
+    while (index < parameters.Len()) {
+        var parameter = parameters.Get(index);
+        if (parameter.Kind == "null") {
+            mask += bit;
+            types += "0600";
+        } else if (parameter.Kind == "text") {
+            if (parameter.Text.AsBytes().Len() > 65536) { return InvalidPrepared("text parameter too large"); }
+            var hex = Crypto.HexEncode(parameter.Text);
+            types += "fd00";
+            values += EncodeLength(hex.Len() / 2) + hex;
+        } else if (parameter.Kind == "int64") {
+            types += "0800";
+            values += SignedLe(parameter.Integer);
+        } else if (parameter.Kind == "bool") {
+            types += "0100";
+            if (parameter.Boolean) { values += "01"; } else { values += "00"; }
+        } else { return InvalidPrepared("unsupported prepared parameter type"); }
+        if (values.Len() > 2097152) { return InvalidPrepared("prepared parameter budget exceeded"); }
+        index += 1;
+        if (index % 8 == 0 || index == parameters.Len()) {
+            bitmap += HexByte(mask);
+            mask = 0;
+            bit = 1;
+        } else { bit *= 2; }
+    }
+    return new PreparedPayload { Ok: true, Hex: header + bitmap + "01" + types + values, Error: "" };
+}
+
+// A checked single packet used by the prepared DML path. Transport socket
+// exceptions may still trap in the current binary-safe Wang API.
+class PreparedPacket {
+    Ok: bool;
+    Body: string;
+}
+
+fn ReadPreparedPacket(handle: int64, sequence: int64) -> PreparedPacket {
+    var header = RecvExactHex(handle, 4);
+    if (header.Len() != 8 || ReadLE(header, 6, 1) != sequence % 256) { return new PreparedPacket { Ok: false, Body: "" }; }
+    var size = ReadLE(header, 0, 3);
+    if (size < 1 || size > 1048576) { return new PreparedPacket { Ok: false, Body: "" }; }
+    var body = RecvExactHex(handle, size);
+    return new PreparedPacket { Ok: body.Len() == size * 2, Body: body };
+}
+
 pub class MySqlClient {
     handle: int64;
     connected: bool;
@@ -636,6 +732,86 @@ pub class MySqlClient {
         }
         return table;
     }
+
+    fn AbortPrepared(error: string) -> MySqlRows {
+        Net.Close(self.handle);
+        self.connected = false;
+        return QueryFailure(error);
+    }
+
+    fn ClosePrepared(statementId: int64) -> bool {
+        var closePacket = Packet(0, "19" + LeHex(statementId, 4));
+        return Net.TcpSendHex(self.handle, closePacket) == closePacket.Len() / 2;
+    }
+
+    fn FinishPreparedFailure(statementId: int64, error: string) -> MySqlRows {
+        if (!self.ClosePrepared(statementId)) { return self.AbortPrepared("statement close short write; outcome uncertain"); }
+        return QueryFailure(error);
+    }
+
+    // One-shot prepared INSERT/UPDATE/DELETE/REPLACE. A result set is rejected;
+    // no statement handle escapes this connection or is reused.
+    pub fn ExecPrepared(sql: string, parameters: List<PreparedParameter>) -> MySqlRows {
+        if (!self.connected) { return QueryFailure("MySQL connection closed"); }
+        if (sql.AsBytes().Len() > 65536 || sql.Contains("\u{0000}")) { return QueryFailure("invalid prepared SQL size"); }
+        var normalized = sql.ToUpper();
+        if (!normalized.StartsWith("INSERT ") && !normalized.StartsWith("UPDATE ") && !normalized.StartsWith("DELETE ") && !normalized.StartsWith("REPLACE ")) { return QueryFailure("prepared DML only"); }
+        var validated = BuildPreparedExecute(0, parameters);
+        if (!validated.Ok) { return QueryFailure(validated.Error); }
+        var prepare = Packet(0, "16" + Crypto.HexEncode(sql));
+        if (Net.TcpSendHex(self.handle, prepare) != prepare.Len() / 2) { return self.AbortPrepared("prepare short write"); }
+        var first = ReadPreparedPacket(self.handle, 1);
+        if (!first.Ok) { return self.AbortPrepared("invalid prepare response framing"); }
+        if (first.Body.StartsWith("ff")) { return QueryFailure(ErrorText(first.Body)); }
+        if (first.Body.Len() != 24 || !first.Body.StartsWith("00")) { return self.AbortPrepared("invalid prepare OK"); }
+        var statementId = ReadLE(first.Body, 2, 4);
+        var columnCount = ReadLE(first.Body, 10, 2);
+        var parameterCount = ReadLE(first.Body, 14, 2);
+        if (columnCount > 128 || parameterCount > 128) { return self.AbortPrepared("prepare metadata limit"); }
+        var sequence: int64 = 2;
+        var index: int64 = 0;
+        while (index < parameterCount) {
+            var metadata = ReadPreparedPacket(self.handle, sequence);
+            if (!metadata.Ok || metadata.Body.StartsWith("ff")) { return self.AbortPrepared("invalid parameter metadata"); }
+            sequence += 1; index += 1;
+        }
+        if (parameterCount > 0) {
+            var eof = ReadPreparedPacket(self.handle, sequence);
+            if (!eof.Ok || eof.Body.Len() != 10 || !eof.Body.StartsWith("fe")) { return self.AbortPrepared("invalid parameter metadata EOF"); }
+            sequence += 1;
+        }
+        index = 0;
+        while (index < columnCount) {
+            var metadata = ReadPreparedPacket(self.handle, sequence);
+            if (!metadata.Ok || metadata.Body.StartsWith("ff")) { return self.AbortPrepared("invalid column metadata"); }
+            sequence += 1; index += 1;
+        }
+        if (columnCount > 0) {
+            var eof = ReadPreparedPacket(self.handle, sequence);
+            if (!eof.Ok || eof.Body.Len() != 10 || !eof.Body.StartsWith("fe")) { return self.AbortPrepared("invalid column metadata EOF"); }
+            return self.FinishPreparedFailure(statementId, "prepared result sets unsupported");
+        }
+        if (parameterCount != parameters.Len()) { return self.FinishPreparedFailure(statementId, "prepared parameter count mismatch"); }
+        var payload = BuildPreparedExecute(statementId, parameters);
+        if (!payload.Ok) { return self.FinishPreparedFailure(statementId, payload.Error); }
+        var execute = Packet(0, payload.Hex);
+        if (Net.TcpSendHex(self.handle, execute) != execute.Len() / 2) { return self.AbortPrepared("execute short write; outcome uncertain"); }
+        var reply = ReadPreparedPacket(self.handle, 1);
+        if (!reply.Ok) { return self.AbortPrepared("invalid execute response framing; outcome uncertain"); }
+        if (reply.Body.StartsWith("ff")) { return self.FinishPreparedFailure(statementId, ErrorText(reply.Body)); }
+        var result = DecodeOkPacket(reply.Body);
+        if (!result.Ok) { return self.AbortPrepared("unexpected prepared result; outcome uncertain"); }
+        var affected = DecodeLength(reply.Body, 2);
+        var inserted = DecodeLength(reply.Body, affected.Next);
+        var status = ReadLE(reply.Body, inserted.Next, 2);
+        if ((status / 8) % 2 != 0) { return self.AbortPrepared("multiple prepared results unsupported; outcome uncertain"); }
+        if (!self.ClosePrepared(statementId)) { return self.AbortPrepared("statement close short write; outcome may be committed"); }
+        return result;
+    }
+
+    pub fn Begin() -> MySqlRows { return self.Exec("START TRANSACTION"); }
+    pub fn Commit() -> MySqlRows { return self.Exec("COMMIT"); }
+    pub fn Rollback() -> MySqlRows { return self.Exec("ROLLBACK"); }
 
     pub fn Query(sql: string) -> MySqlRows {
         return self.Exec(sql);
