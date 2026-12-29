@@ -93,5 +93,7 @@ TLS1.3 required, real SSLRequest/native-password verified, typed transaction,
 wrong CA/name/password and ten fresh connections passed. Independent server
 confirmed committed row `1:123.40:00FF78`; owned network/container/credentials
 removed. This is the new shared-pipe local-source proof, separate from the
-original cold public adapter receipt; new exact cold package gate pending.
+original cold public adapter receipt; new exact cold package gate now passed below.
 No actual user DB, external service, or generalized platform claim.
+
+Exact **cold public same-snapshot** source `f807047bd29d505f8fca640988b25d5b63aa1ab1` passed with fresh isolated WANG_HOME and v3 root+tls lock SHA256 `09868d37ea92dd5c00a23ddba80bbc8c3ff3ed1264eb8e2e30ce31fdd97319ac`, strict consumer (6 modules / 223 functions / 38 structs). Frozen Wang1.0.10 compiler `b0f1664c7dc80e63d75d9bc056843f7ec85a7c25c75868f59c0381fcb2a8baed`, existing archive `9bda5bfc1e5182466f9e6c549024d1f9ea379581528a81cf1ae3f8aca7ab0292`, native Linux x64 ELF `e865f9b53841a10421a3598563cfb38886ad70b44f22b560bc7a7b0f4d5e644c`. Actual disposable TLS-only MariaDB11.8.10, typed transaction and independently committed row, wrong CA/name/password, 10 fresh sessions, mandatory plaintext rejection and owned network/container/cold cache cleanup all passed. No external database, wider auth or other platform claim.

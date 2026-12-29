@@ -11,4 +11,4 @@ description: Use explicit verified TLS1.3 native Linux x64 MySQL/MariaDB SSLRequ
 
 - Shared tlsraw extraction is compile-preflight pending fresh actual revalidation; historical af0be60 receipt refers to original adapter. MySQL adapter admits only exact 36-byte SSLRequest plaintext; all other bytes require verified shared TLS.
 
-- Actual shared tlsraw replacement revalidated against disposable TLS-only MariaDB11.8.10 in Kiri, exact Linux x64 ELF b7f42555: typed commit, wrong CA/name/password, ten fresh connections, independent committed row and exact cleanup. New cold same-snapshot package proof separate/pending; previous original-adapter cold receipt is historical. No user DB or external TLS claim.
+- Actual shared tlsraw replacement revalidated against disposable TLS-only MariaDB11.8.10 in Kiri, exact Linux x64 ELF b7f42555: typed commit, wrong CA/name/password, ten fresh connections, independent committed row and exact cleanup. New cold same-snapshot exact source proof passed (see README); previous original-adapter cold receipt is historical. No user DB or external TLS claim.

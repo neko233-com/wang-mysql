@@ -223,4 +223,4 @@ required server MariaDB11.8.10, 10 sessions, wrong CA/name/password,
 independent plaintext rejection and confirmed typed DECIMAL/BLOB/UTF8
 transaction. Exact disposable Kiri network/container and cold cache removed.
 
-Optional TLS child now reuses the core tlsraw transport: actual shared-pipe TLS-only disposable MariaDB11.8.10, typed transaction and negative trust/auth checks pass on native Linux x64; new cold same-snapshot package gate pending. Root remains TLS-free. See tls/README.md.
+Optional TLS child now reuses the core tlsraw transport: actual shared-pipe TLS-only disposable MariaDB11.8.10, typed transaction and negative trust/auth checks pass on native Linux x64; new exact cold same-snapshot package gate passed. Root remains TLS-free. See tls/README.md.
