@@ -9,8 +9,8 @@ description: "Build parameterized MySQL statements and use the Wang plaintext My
 Use the exact package API, not a guessed standard-library equivalent.
 
 - Package: `wang-mysql`, manifest version `0.1.0`, entry `src/lib.wang`.
-- Source revision: `11b78a1fd8c7b7333ca4be93c431636458b8c621` (reviewed source, not a release tag).
-- Catalog source evidence: `af0be60a5d17c67b7bbae1f50db364ef97c73a4f` (historical proof may differ from the source revision).
+- Source revision: `f807047bd29d505f8fca640988b25d5b63aa1ab1` (reviewed source, not a release tag).
+- Catalog source evidence: `f807047bd29d505f8fca640988b25d5b63aa1ab1` (historical proof may differ from the source revision).
 - Declared dependency aliases: none. Preserve a checked lock and the configured shared cache.
 - Read `wang.toml`, `src/lib.wang`, and `README.md` before implementing a consumer; exact signatures and limitations live there. Relative imports are case-sensitive.
 - For a new consumer, the named-ref descriptor is `mysql = { git = "https://github.com/neko233-com/wang-mysql", branch = "main" }` under `[dependencies]`. Verify the resolved commit against the source you reviewed and retain its exact lock. Import with `import mysql;`. Do not silently update an existing lock.
@@ -24,7 +24,7 @@ Use the exact package API, not a guessed standard-library equivalent.
 - Prefer ConnectLocalNative on a trusted literal 127.0.0.1:port for bounded checked native-password DML; inspect Connected/Error/State and BoundedDmlResult.UnknownOutcome or numerical ServerErrorCode. Explicit Begin/Commit/Rollback require verified status; never replay an uncertain COMMIT or EXECUTE. Run disposable integration/RunBoundedDml.sh only.
 - Use QueryPrepared for trusted SELECT templates with bounded column/row caps, typed binds and exact JSON scalar row access; inspect UnknownOutcome and never retry automatically. Run integration/RunPreparedSelect.sh only against its own disposable MariaDB fixture.
 - Use DecimalParameter(value,precision,scale) for exact fixed-scale text and BytesParameter(bytes) for raw BLOB; QueryPreparedTyped exposes PreparedValue.Kind and raw Data, exact Decimal Text and NULL distinctly. Legacy QueryPrepared uses exact DECIMAL strings and lowercase hex for bytes, not UTF8. Run integration/RunPreparedTypes.sh only against its disposable MariaDB.
-- For verified TLS1.3 use the separate tls child (tls/README.md and tls/.agents/skills/wang-mysql-tls/SKILL.md), one exact same-repository application v3 root+child lock. ConnectTlsNative requires independently trusted endpoint/name/DER CA and mandatory SSLRequest, no auth before verified upgrade. The root transport interface is a trusted adapter seam, not encryption by itself.
+- For verified TLS1.3 use the separate tls child (tls/README.md and tls/.agents/skills/wang-mysql-tls/SKILL.md), one exact same-repository application v3 root+child lock. ConnectTlsNative requires independently trusted endpoint/name/DER CA and mandatory SSLRequest, no auth before verified upgrade. The root transport interface is a trusted adapter seam, not encryption by itself. Shared tlsraw transport replacement verified actual TLS-only MariaDB11.8 local source; cold new source remains separate.
 
 ## Boundaries
 
