@@ -830,3 +830,271 @@ pub fn Connect(host: string, port: int64, user: string, password: string, databa
     const c: MySqlClient = new MySqlClient { handle: 0, connected: false, host: host, port: port, user: user, database: database };
     return c.Connect(host, port, user, password, database);
 }
+
+// Additive recoverable single-owner local native-password session, independent
+// of legacy trapping/DNS COM_QUERY and prepared DML entrypoints. No TLS or
+// general modern MySQL auth, no prepared result-set or multi-result support.
+pub class BoundedDmlResult {
+    Ok:bool;
+    UnknownOutcome:bool;
+    Affected:int64;
+    ServerErrorCode:int32;
+    Error:string;
+}
+fn BoundedDmlFailure(message:string,uncertain:bool,serverCode:int32) -> BoundedDmlResult {
+    return new BoundedDmlResult { Ok:false, UnknownOutcome:uncertain, Affected:0, ServerErrorCode:serverCode, Error:message };
+}
+class BoundedRead { Ok:bool; Data:bytes; }
+class NativeGreeting { Ok:bool; Nonce:string; }
+fn RejectGreeting() -> NativeGreeting { return new NativeGreeting { Ok:false, Nonce:"" }; }
+fn ParseNativeGreeting(payload:string) -> NativeGreeting {
+    if (payload.Len()<2 || payload.Len()>8192) { return RejectGreeting(); }
+    const data=Crypto.HexDecodeBytes(payload);
+    if (data[0]!=10) { return RejectGreeting(); }
+    var zero:int32=1;
+    while (zero<data.Len() && zero<128 && data[zero]!=0) { zero+=1; }
+    if (zero==data.Len() || zero>=128 || data[zero]!=0) { return RejectGreeting(); }
+    const pos=zero+1;
+    // connection id, nonce1, filler, lower caps, charset/status, upper caps,
+    // auth length, reserved bytes, nonce2 plus its required NUL, plugin.
+    if (data.Len()<pos+45 || data[pos+12]!=0 || data[pos+43]!=0) { return RejectGreeting(); }
+    const caps=(data[pos+13] as int64)+(data[pos+14] as int64)*256+(data[pos+18] as int64)*65536+(data[pos+19] as int64)*16777216;
+    if (caps/8%2!=1 || caps/512%2!=1 || caps/8192%2!=1 || caps/32768%2!=1 || caps/524288%2!=1 || data[pos+20]<20 || data[pos+20]>21) { return RejectGreeting(); }
+    var pluginEnd=pos+44;
+    while (pluginEnd<data.Len() && data[pluginEnd]!=0 && pluginEnd<pos+76) { pluginEnd+=1; }
+    if (pluginEnd>=data.Len() || data[pluginEnd]!=0 || Crypto.HexEncode(data.Slice(pos+44,pluginEnd))!=Crypto.HexEncode("mysql_native_password")) { return RejectGreeting(); }
+    return new NativeGreeting { Ok:true, Nonce:Crypto.HexEncode(data.Slice(pos+4,pos+12))+Crypto.HexEncode(data.Slice(pos+31,pos+43)) };
+}
+fn NativeSwitchNonce(payload:string) -> string {
+    if (payload.Len()<2 || payload.Len()>128 || !payload.StartsWith("fe")) { return ""; }
+    const data=Crypto.HexDecodeBytes(payload);
+    var end:int32=1;
+    while (end<data.Len() && data[end]!=0) { end+=1; }
+    if (end>=data.Len() || Crypto.HexEncode(data.Slice(1,end))!=Crypto.HexEncode("mysql_native_password") || data.Len()!=end+22 || data[data.Len()-1]!=0) { return ""; }
+    return Crypto.HexEncode(data.Slice(end+1,end+21));
+}
+fn BoundedOkStatus(payload:string) -> int64 {
+    if (payload.Len()>16384 || payload.Len()<14 || !payload.StartsWith("00")) { return -1; }
+    const affected=DecodeLength(payload,2);
+    if (!affected.Ok) { return -1; }
+    const inserted=DecodeLength(payload,affected.Next);
+    if (!inserted.Ok || inserted.Next+8>payload.Len()) { return -1; }
+    const status=ReadLE(payload,inserted.Next,2);
+    if (status/8%2!=0) { return -1; } // SERVER_MORE_RESULTS_EXISTS
+    return status;
+}
+fn BoundedServerCode(payload:string) -> int32 {
+    if (!payload.StartsWith("ff") || payload.Len()<6) { return 0; }
+    return ReadLE(payload,2,2) as int32;
+}
+
+pub class BoundedSession {
+    Socket:int64;
+    Connected:bool;
+    State:string;
+    Error:string;
+    TimeoutMs:int32;
+    Limit:int32;
+    Remaining:int32;
+    DeadlineUs:int64;
+    Poll:bytes;
+    fn Within() -> bool {
+        if (Time.NowUs()<self.DeadlineUs) { return true; }
+        self.Error="timeout"; return false;
+    }
+    fn BeginOperation() {
+        self.DeadlineUs=Time.NowUs()+(self.TimeoutMs as int64)*1000;
+        self.Remaining=self.Limit; self.Error="";
+    }
+    fn Wait(interest:int32) -> bool {
+        self.Poll[8]=interest;
+        while (self.Within()) {
+            const remaining=self.DeadlineUs-Time.NowUs();
+            if (remaining<=0) { break; }
+            const ready=Net.TcpPoll(self.Poll,0,1,Math.Imin(1000,(remaining+999)/1000) as int32);
+            if (ready<0) { self.Error="poll_failed"; return false; }
+            if (ready>0) {
+                const mask=self.Poll[12];
+                if (mask>=4 && mask%(interest*2)<interest) { self.Error="connection_closed"; return false; }
+                return self.Within();
+            }
+        }
+        self.Error="timeout"; return false;
+    }
+    fn ReadExact(count:int32) -> BoundedRead {
+        var data=Bytes.New(count);
+        var offset:int32=0;
+        while (offset<count && self.Within()) {
+            const got=Net.TryTcpRecvInto(self.Socket,data,offset,count-offset);
+            if (got==-1) { if (!self.Wait(1)) { break; } continue; }
+            if (got<=0) { self.Error="connection_closed"; break; }
+            offset+=got;
+        }
+        return new BoundedRead { Ok:offset==count, Data:data };
+    }
+    fn Read(sequence:int64) -> PreparedPacket {
+        if (self.Remaining<5) { self.Error="response_limit"; return new PreparedPacket { Ok:false, Body:"" }; }
+        const header=self.ReadExact(4);
+        if (!header.Ok) { return new PreparedPacket { Ok:false, Body:"" }; }
+        const size=(header.Data[0]+header.Data[1]*256+header.Data[2]*65536) as int32;
+        if (header.Data[3] != sequence%256) { self.Error="invalid_packet_sequence"; return new PreparedPacket { Ok:false, Body:"" }; }
+        if (size<1 || size>1048576 || size>self.Remaining-4) { self.Error="response_limit"; return new PreparedPacket { Ok:false, Body:"" }; }
+        self.Remaining-=size+4;
+        const body=self.ReadExact(size);
+        if (!body.Ok) { return new PreparedPacket { Ok:false, Body:"" }; }
+        return new PreparedPacket { Ok:true, Body:Crypto.HexEncode(body.Data) };
+    }
+    fn Send(sequence:int64,payload:string) -> bool {
+        if (payload.Len()%2!=0 || payload.Len()/2>1048576) { self.Error="request_limit"; return false; }
+        const wire=Crypto.HexDecodeBytes(Packet(sequence%256,payload));
+        var offset:int32=0;
+        while (offset<wire.Len() && self.Within()) {
+            const sent=Net.TryTcpSendWindow(self.Socket,wire,offset,wire.Len()-offset);
+            if (sent==-1) { if (!self.Wait(2)) { break; } continue; }
+            if (sent<=0) { self.Error="send_failed"; break; }
+            offset+=sent;
+        }
+        return offset==wire.Len();
+    }
+    pub fn Close() {
+        if (self.Connected) { Net.Close(self.Socket); self.Connected=false; }
+        self.State="closed";
+    }
+    fn Abort(error:string,unknown:bool,code:int32) -> BoundedDmlResult {
+        self.Error=error; self.Close(); return BoundedDmlFailure(error,unknown,code);
+    }
+    fn TransportFailure(fallback:string,unknown:bool) -> BoundedDmlResult {
+        var reason=self.Error; if (reason=="") { reason=fallback; }
+        return self.Abort(reason,unknown,0);
+    }
+    fn Control(sql:string,expected:string,next:string) -> BoundedDmlResult {
+        if (!self.Connected || self.State!=expected) { return BoundedDmlFailure("invalid_transaction_state",false,0); }
+        self.BeginOperation();
+        if (!self.Within()) { return self.TransportFailure("timeout",false); }
+        // At the first attempted COM_QUERY for a transaction control command,
+        // its outcome is uncertain until a complete checked OK is received.
+        if (!self.Send(0,"03"+Crypto.HexEncode(sql))) { return self.TransportFailure("transaction_send_failed",true); }
+        const reply=self.Read(1);
+        if (!reply.Ok) { return self.TransportFailure("transaction_response_failed",true); }
+        const serverCode=BoundedServerCode(reply.Body);
+        if (serverCode!=0) { return self.Abort("transaction_server_error",true,serverCode); }
+        const status=BoundedOkStatus(reply.Body);
+        if (status<0 || (status%2==1)!=(next=="transaction")) { return self.Abort("unexpected_transaction_status",true,0); }
+        const decoded=DecodeOkPacket(reply.Body);
+        if (!decoded.Ok) { return self.Abort("malformed_transaction_ok",true,0); }
+        self.State=next;
+        return new BoundedDmlResult { Ok:true, UnknownOutcome:false, Affected:decoded.Affected, ServerErrorCode:0, Error:"" };
+    }
+    pub fn Begin() -> BoundedDmlResult { return self.Control("START TRANSACTION","idle","transaction"); }
+    pub fn Commit() -> BoundedDmlResult { return self.Control("COMMIT","transaction","idle"); }
+    pub fn Rollback() -> BoundedDmlResult { return self.Control("ROLLBACK","transaction","idle"); }
+    fn RejectPrepared(id:int64,reason:string) -> BoundedDmlResult {
+        if (!self.Send(0,"19"+LeHex(id,4))) { return self.TransportFailure("statement_close_failed",false); }
+        return BoundedDmlFailure(reason,false,0);
+    }
+    // DML only. Prepare and metadata failures before EXECUTE dispatch are
+    // known not dispatched. Execution/commit loss must never be replayed.
+    pub fn ExecPrepared(sql:string,parameters:List<PreparedParameter>) -> BoundedDmlResult {
+        if (!self.Connected || (self.State!="idle" && self.State!="transaction")) { return BoundedDmlFailure("not_connected",false,0); }
+        if (sql.AsBytes().Len()>65536 || sql.Contains("\u{0000}")) { return BoundedDmlFailure("invalid prepared SQL size",false,0); }
+        const normalized=sql.ToUpper();
+        if (!normalized.StartsWith("INSERT ") && !normalized.StartsWith("UPDATE ") && !normalized.StartsWith("DELETE ") && !normalized.StartsWith("REPLACE ")) { return BoundedDmlFailure("prepared DML only",false,0); }
+        const payload=BuildPreparedExecute(0,parameters);
+        if (!payload.Ok) { return BoundedDmlFailure(payload.Error,false,0); }
+        if (payload.Hex.Len()/2>1048576) { return BoundedDmlFailure("request_limit",false,0); }
+        self.BeginOperation();
+        if (!self.Send(0,"16"+Crypto.HexEncode(sql))) { return self.TransportFailure("prepare_send_failed",false); }
+        const first=self.Read(1);
+        if (!first.Ok) { return self.TransportFailure("prepare_response_failed",false); }
+        const prepareCode=BoundedServerCode(first.Body);
+        if (prepareCode!=0) { return BoundedDmlFailure("prepare_server_error",false,prepareCode); }
+        if (first.Body.Len()!=24 || !first.Body.StartsWith("00")) { return self.Abort("malformed_prepare_ok",false,0); }
+        const id=ReadLE(first.Body,2,4);
+        const columns=ReadLE(first.Body,10,2);
+        const count=ReadLE(first.Body,14,2);
+        if (columns>128 || count>128) { return self.Abort("prepare_metadata_limit",false,0); }
+        var sequence:int64=2;
+        for i in 0..count {
+            const metadata=self.Read(sequence);
+            if (!metadata.Ok || metadata.Body.StartsWith("ff")) { return self.TransportFailure("invalid_parameter_metadata",false); }
+            sequence+=1;
+        }
+        if (count>0) {
+            const eof=self.Read(sequence);
+            if (!eof.Ok || eof.Body.Len()!=10 || !eof.Body.StartsWith("fe")) { return self.TransportFailure("invalid_parameter_eof",false); }
+            sequence+=1;
+        }
+        for i in 0..columns {
+            const metadata=self.Read(sequence);
+            if (!metadata.Ok || metadata.Body.StartsWith("ff")) { return self.TransportFailure("invalid_column_metadata",false); }
+            sequence+=1;
+        }
+        if (columns>0) {
+            const eof=self.Read(sequence);
+            if (!eof.Ok || eof.Body.Len()!=10 || !eof.Body.StartsWith("fe")) { return self.TransportFailure("invalid_column_eof",false); }
+            return self.RejectPrepared(id,"prepared_result_sets_unsupported");
+        }
+        if (count!=parameters.Len()) { return self.RejectPrepared(id,"prepared_parameter_count_mismatch"); }
+        if (!self.Within()) { return self.TransportFailure("timeout",false); }
+        // Reuse the prevalidated exact parameter encoding, replacing only the
+        // statement ID in the protocol header, avoiding another large encode.
+        const encoded="17"+LeHex(id,4)+payload.Hex.Substr(10,payload.Hex.Len()-10);
+        if (!self.Send(0,encoded)) { return self.TransportFailure("execute_send_failed",true); }
+        const reply=self.Read(1);
+        if (!reply.Ok) { return self.TransportFailure("execute_response_failed",true); }
+        const executeCode=BoundedServerCode(reply.Body);
+        // ERR lacks server transaction status; e.g. deadlock can roll back a
+        // transaction. Fail closed rather than silently continuing out of it.
+        if (executeCode!=0) { return self.Abort("execute_server_error",true,executeCode); }
+        const status=BoundedOkStatus(reply.Body);
+        if (status<0 || (status%2==1)!=(self.State=="transaction")) { return self.Abort("invalid_execute_status",true,0); }
+        const decoded=DecodeOkPacket(reply.Body);
+        if (!decoded.Ok) { return self.Abort("invalid_execute_ok",true,0); }
+        if (!self.Send(0,"19"+LeHex(id,4))) { return self.TransportFailure("statement_close_failed",true); }
+        return new BoundedDmlResult { Ok:true, UnknownOutcome:false, Affected:decoded.Affected, ServerErrorCode:0, Error:"" };
+    }
+}
+fn FailedBoundedSession(error:string) -> BoundedSession {
+    return new BoundedSession { Socket:-1, Connected:false, State:"closed", Error:error, TimeoutMs:0, Limit:0, Remaining:0, DeadlineUs:0, Poll:Bytes.New(0) };
+}
+// Explicit trusted local-only mysql_native_password (weak challenge auth,
+// not TLS/server identity). No DNS, no fallback or automatic plugin downgrade.
+pub fn ConnectLocalNative(address:string,user:string,password:string,database:string,timeoutMs:int32,maxReplyBytes:int32) -> BoundedSession {
+    if (timeoutMs<1 || timeoutMs>60000 || maxReplyBytes<128 || maxReplyBytes>4194304 || user.Len()<1 || user.AsBytes().Len()>256 || user.Contains("\u{0000}") || database.Len()<1 || database.AsBytes().Len()>256 || database.Contains("\u{0000}") || password.AsBytes().Len()>4096) { return FailedBoundedSession("invalid_connect_limits"); }
+    if (!address.StartsWith("127.0.0.1:")) { return FailedBoundedSession("local_endpoint_required"); }
+    const port=address.Substr(10,address.Len()-10);
+    if (port.Len()<1 || port.Len()>5) { return FailedBoundedSession("local_endpoint_required"); }
+    for i in 0..port.Len() { if (port.Substr(i,1)<"0" || port.Substr(i,1)>"9") { return FailedBoundedSession("local_endpoint_required"); } }
+    const number=ParseI32(port);
+    if (number<1 || number>65535 || ToString(number)!=port) { return FailedBoundedSession("local_endpoint_required"); }
+    const deadline=Time.NowUs()+(timeoutMs as int64)*1000;
+    const socket=Net.TryTcpOpen(address,timeoutMs);
+    if (socket<=0) { return FailedBoundedSession("connect_failed"); }
+    var poll=Bytes.New(16); var handle=socket;
+    for i in 0..8 { poll[i]=(handle%256) as int32; handle/=256; }
+    Net.TcpSetNonblocking(socket,true);
+    var session=new BoundedSession { Socket:socket, Connected:true, State:"handshake", Error:"", TimeoutMs:timeoutMs, Limit:maxReplyBytes, Remaining:maxReplyBytes, DeadlineUs:deadline, Poll:poll };
+    const hs=session.Read(0);
+    if (!hs.Ok) { session.Close(); return session; }
+    const greeting=ParseNativeGreeting(hs.Body);
+    if (!greeting.Ok) { session.Error="unsupported_or_invalid_native_password_greeting"; session.Close(); return session; }
+    const auth=NativePasswordResponse(password,greeting.Nonce);
+    var reserved=""; for i in 0..23 { reserved+="00"; }
+    // Explicit conservative capabilities: no MULTI_RESULTS, no TLS, no
+    // compression, no deprecated EOF, no other auth mechanism.
+    const response="0da20800"+LeHex(1048576,4)+"2d"+reserved+Crypto.HexEncode(user)+"00"+HexByte(auth.Len()/2)+auth+Crypto.HexEncode(database)+"00"+Crypto.HexEncode("mysql_native_password")+"00";
+    if (!session.Send(1,response)) { session.Close(); return session; }
+    var reply=session.Read(2);
+    if (!reply.Ok) { session.Close(); return session; }
+    if (reply.Body.StartsWith("fe")) {
+        const nonce=NativeSwitchNonce(reply.Body);
+        if (nonce=="") { session.Error="unsupported_auth_switch"; session.Close(); return session; }
+        if (!session.Send(3,NativePasswordResponse(password,nonce))) { session.Close(); return session; }
+        reply=session.Read(4);
+    }
+    if (!reply.Ok) { session.Close(); return session; }
+    const status=BoundedOkStatus(reply.Body);
+    if (status<0 || status%2!=0 || !DecodeOkPacket(reply.Body).Ok) { session.Error="authentication_failed"; session.Close(); return session; }
+    session.State="idle";
+    return session;
+}

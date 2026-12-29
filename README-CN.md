@@ -29,3 +29,11 @@ Wang 1.0.9 macOS arm64：定向 VM/Native 各 6/6；`integration/PreparedDml.wan
 
 
 2026-12-29：迁移旧语法 `let` 到 `const`；Mac arm64 严格 VM/native 各 6/6；临时 MariaDB 11.8.10 实例中 PreparedDml 的 VM/原生执行均通过。未验证 Oracle MySQL/TLS。
+
+## 有界本地 native-password 预编译事务
+
+`ConnectLocalNative` 仅接受规范 `127.0.0.1:端口` 及 protocol-10 `mysql_native_password` 明确挑战；不降级、不支持现代 Oracle MySQL 认证、TLS、DNS 或远程凭据。连接/认证共享 1–60000 ms 截止时间，后续操作各自有界，回复总量 128 B–4 MiB、单报文 1 MiB、序号严格校验。凭据、SQL 及服务器原始错误不回显。旧版 API 保持不变。
+
+`Begin`、`ExecPrepared`、`Commit`、`Rollback` 通过 OK 状态确认 idle/transaction/closed；仅可信 DML 模板及绑定参数。PREPARE/参数或元数据失败发生在 EXECUTE 前，`UnknownOutcome=false`；尝试 EXECUTE 或事务控制尤其 COMMIT 后遇到传输、格式或服务器错误（无事务状态），关闭且 `UnknownOutcome=true`，仅报告数值服务器错误码。禁止自动重试或重放。事务服务器 InnoDB 断开回滚不等同于跨业务 exactly-once。
+
+真实隔离 Kiri MariaDB 11.8.10 ARM64（1 CPU/384 MiB，随机本地端口）Mac VM/native 各通过错误认证、类型绑定、独立连接验证提交/回滚、参数不匹配、重复执行错误后关闭、重新显式连接和断开回滚。新增 2 组九个小型 TCP 场景及既有 6 测试 VM/native 各通过；严格所有权通过。仅删除自己的临时容器和构建文件，不改变用户数据库。无 Oracle MySQL、TLS、远程认证、预编译结果集或生产跨平台结论。

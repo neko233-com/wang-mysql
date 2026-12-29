@@ -1,0 +1,90 @@
+import "../src/lib.wang" as mysql;
+
+fn HexByte(v:int32) -> string { const data=Bytes.New(1); data[0]=v; return Crypto.HexEncode(data); }
+fn Wire(seq:int32,payload:string) -> string {
+    const n=payload.Len()/2;
+    return HexByte(n%256)+HexByte(n/256%256)+HexByte(n/65536)+HexByte(seq)+payload;
+}
+fn ReadExact(socket:int64,count:int32) -> bytes {
+    var data=Bytes.New(count); var used:int32=0;
+    while (used<count) { const n=Net.TryTcpRecvInto(socket,data,used,count-used); if (n<=0) { break; } used+=n; }
+    return data.Slice(0,used);
+}
+fn ReadPacket(socket:int64,expected:int32) -> string {
+    const h=ReadExact(socket,4); if (h.Len()!=4 || h[3]!=expected) { return ""; }
+    const n=(h[0]+h[1]*256+h[2]*65536) as int32;
+    if (n<1 || n>4096) { return ""; }
+    const body=ReadExact(socket,n); if (body.Len()!=n) { return ""; }
+    return Crypto.HexEncode(body);
+}
+fn Greeting(plugin:string) -> string {
+    var reserved=""; for i in 0..10 { reserved+="00"; }
+    return "0a"+Crypto.HexEncode("11.8.10-MariaDB")+"00"+"01000000"+"0102030405060708"+"00"+"0da2"+"2d"+"0200"+"0800"+"15"+reserved+"090a0b0c0d0e0f1011121314"+"00"+Crypto.HexEncode(plugin)+"00";
+}
+fn MockPeer(address:Channel<string>,done:Channel<int>,mode:int32) {
+    const listener=Net.TcpListen("127.0.0.1:0"); Net.TcpSetNonblocking(listener,true); address.Send(Net.LocalAddr(listener));
+    const deadline=Time.NowUs()+2000000;
+    var socket=Net.TcpAccept(listener); while (socket==-1 && Time.NowUs()<deadline) { Time.SleepMs(1); socket=Net.TcpAccept(listener); }
+    if (socket<=0) { Net.Close(listener); done.Send(0); return; }
+    Net.TcpSetNonblocking(socket,false); Net.SetTimeout(socket,2000);
+    if (mode==0) { Net.Close(socket); Net.Close(listener); done.Send(1); return; }
+    if (mode==1) {
+        Net.TcpSendHex(socket,Wire(0,Greeting("caching_sha2_password")));
+        const unexpected=ReadPacket(socket,1); Net.Close(socket); Net.Close(listener);
+        if (unexpected=="") { done.Send(1); } else { done.Send(0); } return;
+    }
+    Net.TcpSendHex(socket,Wire(0,Greeting("mysql_native_password")));
+    if (ReadPacket(socket,1)=="") { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
+    Net.TcpSendHex(socket,Wire(2,"00000002000000"));
+    if (mode<5 || mode==8) {
+        const begin=ReadPacket(socket,0);
+        if (begin!="03"+Crypto.HexEncode("START TRANSACTION")) { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
+        Net.TcpSendHex(socket,Wire(1,"00000003000000"));
+        if (ReadPacket(socket,0)!="03"+Crypto.HexEncode("COMMIT")) { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
+        if (mode==3) { Time.SleepMs(350); }
+        else if (mode==4) { Net.TcpSendHex(socket,Wire(2,"00000002000000")); }
+        else if (mode==8) { Net.TcpSendHex(socket,"01001001"); }
+    } else {
+        const prepare=ReadPacket(socket,0);
+        if (prepare!="16"+Crypto.HexEncode("DELETE FROM fixture")) { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
+        if (mode==7) { Net.TcpSendHex(socket,"01001001"); }
+        if (mode==6) {
+            Net.TcpSendHex(socket,Wire(1,"000100000000000000000000"));
+            if (!ReadPacket(socket,0).StartsWith("17")) { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
+        }
+    }
+    Net.Close(socket); Net.Close(listener); done.Send(1);
+}
+@Test
+fn NativePasswordAdmissionRejectsEarlyCloseAndUnknownPlugin() {
+    for mode in [0,1] {
+        const addr:Channel<string> = Channel.Create(1); const done:Channel<int> = Channel.Create(1);
+        wang func MockPeer(addr,done,mode);
+        const client=mysql.ConnectLocalNative(addr.Receive(),"fixture","synthetic","fixture",1000,4096);
+        Assert(!client.Connected); AssertEq(client.State,"closed");
+        if (mode==1) { AssertEq(client.Error,"unsupported_or_invalid_native_password_greeting"); }
+        AssertEq(done.Receive(),1);
+    }
+}
+@Test
+fn CommitAndExecuteUnknownAfterDispatchButPrepareFailureKnown() {
+    for mode in [2,3,4,5,6,7,8] {
+        const addr:Channel<string> = Channel.Create(1); const done:Channel<int> = Channel.Create(1);
+        wang func MockPeer(addr,done,mode);
+        const client=mysql.ConnectLocalNative(addr.Receive(),"fixture","synthetic","fixture",200,4096);
+        Assert(client.Connected);
+        if (mode<5 || mode==8) {
+            Assert(client.Begin().Ok); const result=client.Commit();
+            Assert(!result.Ok && result.UnknownOutcome && !client.Connected);
+            if (mode==3) { AssertEq(result.Error,"timeout"); }
+            if (mode==4) { AssertEq(result.Error,"invalid_packet_sequence"); }
+            if (mode==8) { AssertEq(result.Error,"response_limit"); }
+            Assert(!client.Commit().Ok);
+        } else {
+            const result=client.ExecPrepared("DELETE FROM fixture",List.New());
+            Assert(!result.Ok && !client.Connected); AssertEq(result.UnknownOutcome,mode==6); if (mode==7) { AssertEq(result.Error,"response_limit"); }
+            Assert(!client.ExecPrepared("DELETE FROM fixture",List.New()).Ok);
+        }
+        AssertEq(done.Receive(),1);
+    }
+}

@@ -1,0 +1,40 @@
+// Own disposable MariaDB fixture; observer uses legacy query only for independent
+// schema/setup and confirmed state, never the user's existing database.
+import "../src/lib.wang" as mysql;
+fn main() {
+    const args=Os.Args(); AssertEq(args.Len(),2);
+    const port=ParseI64(args[0]); const secret=args[1]; const address="127.0.0.1:"+ToString(port);
+    const initial=mysql.ConnectLocalNative("127.0.0.2:"+ToString(port),"root",secret,"wang",1000,65536);
+    Assert(!initial.Connected); AssertEq(initial.Error,"local_endpoint_required");
+    const bad=mysql.ConnectLocalNative(address,"root",secret+"wrong","wang",1000,65536);
+    Assert(!bad.Connected); AssertEq(bad.Error,"authentication_failed");
+    var observer=mysql.Connect("127.0.0.1",port,"root",secret,"wang");
+    Assert(observer.Exec("CREATE TABLE bounded_fixture(id BIGINT PRIMARY KEY, name TEXT, active BOOL, detail TEXT NULL) ENGINE=InnoDB").Ok);
+    var params:List<mysql.PreparedParameter> = List.New();
+    const text=r#"英雄'; DROP TABLE bounded_fixture; -- 茶"#;
+    params.Push(mysql.Int64Parameter(-9000000000)); params.Push(mysql.TextParameter(text)); params.Push(mysql.BoolParameter(true)); params.Push(mysql.NullParameter());
+    var client=mysql.ConnectLocalNative(address,"root",secret,"wang",1500,65536);
+    Assert(client.Connected); AssertEq(client.State,"idle");
+    Assert(!client.Commit().Ok); Assert(client.Connected);
+    Assert(client.Begin().Ok); AssertEq(client.State,"transaction");
+    var inserted=client.ExecPrepared("INSERT INTO bounded_fixture VALUES (?, ?, ?, ?)",params);
+    Assert(inserted.Ok && !inserted.UnknownOutcome); AssertEq(inserted.Affected,1);
+    Assert(client.Rollback().Ok); AssertEq(client.State,"idle");
+    AssertEq(observer.Query("SELECT COUNT(*) FROM bounded_fixture").Rows.Get(0).Get(0),"0");
+    Assert(!client.ExecPrepared("INSERT INTO bounded_fixture VALUES (?, ?, ?, ?)",List.New()).Ok); Assert(client.Connected);
+    Assert(client.Begin().Ok); Assert(client.ExecPrepared("INSERT INTO bounded_fixture VALUES (?, ?, ?, ?)",params).Ok); Assert(client.Commit().Ok);
+    const row=observer.Query("SELECT id, name, active, detail IS NULL FROM bounded_fixture");
+    Assert(row.Ok); AssertEq(row.Rows.Get(0).Get(0),"-9000000000"); AssertEq(row.Rows.Get(0).Get(1),text); AssertEq(row.Rows.Get(0).Get(2),"1"); AssertEq(row.Rows.Get(0).Get(3),"1");
+    // A valid server ERR after execute has no authoritative transaction status;
+    // fail closed and expose numeric code/uncertainty instead of retrying.
+    const duplicate=client.ExecPrepared("INSERT INTO bounded_fixture VALUES (?, ?, ?, ?)",params);
+    Assert(!duplicate.Ok && duplicate.UnknownOutcome && duplicate.ServerErrorCode>0 && !client.Connected);
+    Assert(!client.Commit().Ok); client.Close();
+    AssertEq(observer.Query("SELECT COUNT(*) FROM bounded_fixture").Rows.Get(0).Get(0),"1");
+    var second=mysql.ConnectLocalNative(address,"root",secret,"wang",1500,65536); Assert(second.Connected);
+    Assert(second.ExecPrepared("DELETE FROM bounded_fixture",List.New()).Ok);
+    Assert(second.Begin().Ok); Assert(second.ExecPrepared("INSERT INTO bounded_fixture VALUES (?, ?, ?, ?)",params).Ok); second.Close();
+    AssertEq(observer.Query("SELECT COUNT(*) FROM bounded_fixture").Rows.Get(0).Get(0),"0");
+    Assert(observer.Exec("DROP TABLE bounded_fixture").Ok); observer.Close();
+    Io.Println("bounded MariaDB native auth, prepared transaction and disconnect rollback passed");
+}
