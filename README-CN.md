@@ -11,7 +11,7 @@ Wang MySQL SQL 构造器与部分文本协议客户端，使用十六进制形�
 - `DecodeOkPacket`：校验 protocol-41 OK 包，`Affected` 精确支持带长度编码的 2/3/8 字节有符号 64 位计数，拒绝 NULL、保留标签、非法十六进制、截断和溢出。收到非法 OK 包或发生短写后主动关闭连接，拒绝后续命令。
 - 链式构造器明确标记 `@ReturnsSelf` 所有权约定。
 
-尚未支持或验证：TLS、`caching_sha2_password`、二进制预处理结果集、可长期复用的 statement handle、文本结果区分 NULL、全面异常包/不完整网络读恢复、连接池、多结果集及生产环境兼容性。现有客户端仍有畸形或截断网络包触发 panic 的路径，仅用于可信隔离连接。不接收不可信 SQL 片段，不记录含密码 DSN。
+尚未支持或验证：TLS、`caching_sha2_password`、下方有界 SELECT 子集以外的通用二进制预处理结果类型、可长期复用的 statement handle、文本结果区分 NULL、全面异常包/不完整网络读恢复、连接池、多结果集及生产环境兼容性。现有客户端仍有畸形或截断网络包触发 panic 的路径，仅用于可信隔离连接。不接收不可信 SQL 片段，不记录含密码 DSN。
 
 ## 验证
 
@@ -21,7 +21,7 @@ Wang 1.0.9（macOS arm64）：`wang test tests -j 1 --strict` 与 `wang test tes
 
 `ExecPrepared(sql, parameters)` 实际发送 COM_STMT_PREPARE / COM_STMT_EXECUTE /
 COM_STMT_CLOSE；支持以 INSERT/UPDATE/DELETE/REPLACE 关键字开头的可信模板和位置 `?`。
-`TextParameter`、`Int64Parameter`、`BoolParameter`、`NullParameter` 组成参数列表，二进制绑定，不拼接 SQL。支持零参数写操作。限制 SQL 64 KiB、最多 128 参数、单文本 64 KiB、编码值合计 1 MiB。服务器参数数目须匹配；有结果集的预处理语句读完有限元数据后拒绝而不执行。正确服务器错误/参数数目不匹配会释放 statement，可继续使用连接；检测到帧错误、短写或执行后的意外结果关闭连接，写入结果不确定时不能自动重试。暂不支持二进制结果集、长数据 streaming、生成 ID、cursor、statement cache。
+`TextParameter`、`Int64Parameter`、`BoolParameter`、`NullParameter` 组成参数列表，二进制绑定，不拼接 SQL。支持零参数写操作。限制 SQL 64 KiB、最多 128 参数、单文本 64 KiB、编码值合计 1 MiB。服务器参数数目须匹配；有结果集的预处理语句读完有限元数据后拒绝而不执行。正确服务器错误/参数数目不匹配会释放 statement，可继续使用连接；检测到帧错误、短写或执行后的意外结果关闭连接，写入结果不确定时不能自动重试。旧版 DML API 不返回二进制结果集（有界 SELECT 见下方）；暂不支持长数据 streaming、生成 ID、cursor、statement cache。
 
 `Begin()`、`Commit()`、`Rollback()` 发送固定事务 SQL；不会隐式重试或提交。事务型存储（本轮 MariaDB InnoDB）在关闭连接时回滚未提交操作，不会撤销已提交事务或自动提交 DDL。Wang 当前二进制 TCP API 在部分网络异常仍可能 panic，明确的校验错误路径与短写可关闭连接，但任意网络异常不能宣称无 trap。TLS 和现代 MySQL 认证仍未支持。
 
@@ -36,4 +36,28 @@ Wang 1.0.9 macOS arm64：定向 VM/Native 各 6/6；`integration/PreparedDml.wan
 
 `Begin`、`ExecPrepared`、`Commit`、`Rollback` 通过 OK 状态确认 idle/transaction/closed；仅可信 DML 模板及绑定参数。PREPARE/参数或元数据失败发生在 EXECUTE 前，`UnknownOutcome=false`；尝试 EXECUTE 或事务控制尤其 COMMIT 后遇到传输、格式或服务器错误（无事务状态），关闭且 `UnknownOutcome=true`，仅报告数值服务器错误码。禁止自动重试或重放。事务服务器 InnoDB 断开回滚不等同于跨业务 exactly-once。
 
-真实隔离 Kiri MariaDB 11.8.10 ARM64（1 CPU/384 MiB，随机本地端口）Mac VM/native 各通过错误认证、类型绑定、独立连接验证提交/回滚、参数不匹配、重复执行错误后关闭、重新显式连接和断开回滚。新增 2 组九个小型 TCP 场景及既有 6 测试 VM/native 各通过；严格所有权通过。仅删除自己的临时容器和构建文件，不改变用户数据库。无 Oracle MySQL、TLS、远程认证、预编译结果集或生产跨平台结论。
+真实隔离 Kiri MariaDB 11.8.10 ARM64（1 CPU/384 MiB，随机本地端口）Mac VM/native 各通过错误认证、类型绑定、独立连接验证提交/回滚、参数不匹配、重复执行错误后关闭、重新显式连接和断开回滚。新增 2 组九个小型 TCP 场景及既有 6 测试 VM/native 各通过；严格所有权通过。仅删除自己的临时容器和构建文件，不改变用户数据库。无 Oracle MySQL、TLS、远程认证、该阶段预编译结果集或生产跨平台结论。
+
+## 有界类型化预编译 SELECT
+
+同一 `BoundedSession.QueryPrepared(sql, parameters, maxColumns, maxRows)`
+接收可信 SELECT 模板、类型化绑定、调用者指定 1–128 列、1–4096 行上限，
+同时受单次截止时间和总回复字节限制。结果包含列元数据和有序 JSON
+标量行，错误不返回部分数据。TINYINT/SMALLINT/MEDIUMINT/INT/BIGINT
+保持精确 int64；超出 int64 的 unsigned BIGINT 明确拒绝；支持明确列出的
+UTF-8 collation（33/45/46/83/192/224/255），NULL 与空字符串区分。
+decimal/float/date/time、binary/BLOB、enum/set、未知字符集、cursor
+和多结果集不静默转换。纯解码器为 `DecodePreparedColumn`、
+`DecodePreparedRow`。预执行元数据和执行返回元数据核验，终止状态
+必须符合显式事务；错误关闭，无部分结果、自动重试或重放。执行前错误
+`UnknownOutcome=false`，尝试执行后错误为 true。仍只支持可信本地
+native-password，不宣称远程/TLS/通用 SQL 授权或完整数据库兼容。
+
+真实隔离 MariaDB 11.8.10 ARM64 Kiri（1 CPU/384 MiB，动态本地端口）
+Mac VM 与原生 AOT 均通过：各 signed 整数最小值、unsigned int64
+上限、UTF-8 参数及返回值、NULL/空字符串、显式事务状态与回滚、
+空结果、执行前不支持 decimal/binary 和列数上限、执行后行数上限及
+unsigned 溢出、显式重新连接。两个纯解码测试及一组 7 TCP 场景
+VM/native 均通过，既有相邻两测试也通过；包和集成严格 ownership
+通过。仅清理自己的临时容器及构建文件，未验证 Oracle MySQL/TLS
+或跨平台生产。

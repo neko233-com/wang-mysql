@@ -11,7 +11,7 @@ MySQL SQL builders and partial text-protocol client for Wang. The current wire i
 - `DecodeOkPacket`: checked protocol-41 OK packet decoder. `Affected` is an exact signed 64-bit count (including length-encoded 2/3/8-byte representations); NULL/reserved tags, malformed hex, truncation and overflow are rejected. A malformed OK reply invalidates the connection, and later commands return an error. Short writes invalidate the connection as well.
 - Fluent builder receiver ownership explicitly marked `@ReturnsSelf`.
 
-Unsupported/unverified: TLS, `caching_sha2_password`, binary prepared result sets, cached/reusable prepared handles, SQL NULL distinction in text rows, comprehensive hostile-packet and partial-read recovery, connection pooling, multiple result sets, and production server/version compatibility. The current text client has panic paths on malformed/truncated transport packets and is only appropriate for trusted isolated connections. Do not use the raw SQL API with untrusted fragments. Do not log DSNs containing credentials.
+Unsupported/unverified: TLS, `caching_sha2_password`, general binary prepared result types beyond the bounded SELECT subset below, cached/reusable prepared handles, SQL NULL distinction in text rows, comprehensive hostile-packet and partial-read recovery, connection pooling, multiple result sets, and production server/version compatibility. The current text client has panic paths on malformed/truncated transport packets and is only appropriate for trusted isolated connections. Do not use the raw SQL API with untrusted fragments. Do not log DSNs containing credentials.
 
 ## Use
 
@@ -45,8 +45,8 @@ bounded and drained, then result-returning statements are rejected rather than
 executed; unexpected results after execution invalidate the connection. A valid
 server error or mismatched count releases the statement and leaves a usable
 connection. Detected framing/short write faults close the connection; after an
-uncertain outcome do not automatically retry a write. SQL binary result sets,
-long-data streaming, generated IDs, server-side cursors and cached statements
+uncertain outcome do not automatically retry a write. This legacy DML API does not return binary result sets; see the bounded SELECT API below.
+Long-data streaming, generated IDs, server-side cursors and cached statements
 are outside this scope.
 
 ```wang
@@ -87,4 +87,50 @@ Prefer `ConnectLocalNative("127.0.0.1:3306", user, password, database, timeoutMs
 
 `session.Begin()`, `ExecPrepared(sql, parameters)`, `Commit()`, `Rollback()` expose explicit transaction state (`idle`, `transaction`, `closed`) verified against OK server status. Prepared writes only: INSERT/UPDATE/DELETE/REPLACE trusted templates, ≤64 KiB SQL, ≤128 typed text/int64/bool/null binds, no prepared result-set execution or multi-result. Local validation, PREPARE/metadata failure and parameter mismatch occur before EXECUTE and report `UnknownOutcome=false`; safe rejected statement is explicitly closed. After attempted EXECUTE or transaction control (especially COMMIT), lost/stalled/malformed replies or server errors lacking transaction status close the session and return `UnknownOutcome=true`. `ServerErrorCode` preserves a numeric server error only, no SQL/password text. A server execution error can change transaction state (e.g. deadlock), so the bounded lane does not continue on an assumed transaction. No automatic retry/reconnect/replay, and no exactly-once guarantee. For a confirmed commit, `Ok=true` and state `idle`; close/disconnect rolls back uncommitted transactional InnoDB work but cannot undo committed/nontransactional/implicit-commit effects. Use a fresh independently authorized connection to reconcile uncertain outcomes. Legacy `Connect`/query APIs remain unchanged and may trap.
 
-Actual cached disposable MariaDB 11.8.10 ARM64 Kiri, one CPU/384 MiB and dynamic localhost-only forwarding: `integration/RunBoundedDml.sh` passed Mac VM and standalone native AOT. Synthetic wrong password/closed admission, typed Unicode injection-shaped text/negative int64/bool/null, independently observed rollback and commit, mismatched parameter count before execute, duplicate error fail-close and numeric code, explicit fresh connection and disconnect rollback. Only exact owned `--rm` container and build scratch removed; no user database touched. Two new local TCP mock tests (nine modes: early handshake close, unsupported plugin/no auth, lost/stalled/missequenced/oversized COMMIT, pre-EXECUTE EOF/oversize and post-EXECUTE EOF) plus six affected prior tests passed VM/native (8 each), strict ownership package and consumers. Compiler SHA-256 `8035ccee28685720be34ce8556558af1bc9fa3349e831fb98bd34bcb1de90ba6`. No real Oracle MySQL, TLS, remote authentication, prepared SELECT, cluster or production/cross-platform acceptance.
+Actual cached disposable MariaDB 11.8.10 ARM64 Kiri, one CPU/384 MiB and dynamic localhost-only forwarding: `integration/RunBoundedDml.sh` passed Mac VM and standalone native AOT. Synthetic wrong password/closed admission, typed Unicode injection-shaped text/negative int64/bool/null, independently observed rollback and commit, mismatched parameter count before execute, duplicate error fail-close and numeric code, explicit fresh connection and disconnect rollback. Only exact owned `--rm` container and build scratch removed; no user database touched. Two new local TCP mock tests (nine modes: early handshake close, unsupported plugin/no auth, lost/stalled/missequenced/oversized COMMIT, pre-EXECUTE EOF/oversize and post-EXECUTE EOF) plus six affected prior tests passed VM/native (8 each), strict ownership package and consumers. Compiler SHA-256 `8035ccee28685720be34ce8556558af1bc9fa3349e831fb98bd34bcb1de90ba6`. No real Oracle MySQL, TLS, remote authentication, prepared SELECT in that earlier DML gate, cluster or production/cross-platform acceptance.
+
+## Bounded typed prepared SELECT
+
+Use `BoundedSession.QueryPrepared(sql, parameters, maxColumns, maxRows)` on the
+same explicit local native-password session. This one-shot query takes a trusted
+SELECT template with typed binds. Result columns (1–128) and rows (1–4096) have
+caller-selected limits, in addition to the session's whole-operation deadline and
+cumulative reply-byte cap. `BoundedQueryResult` contains column name, original
+wire type, flags, charset and width, and ordered JSON scalar rows. No partial
+result escapes an error.
+
+Signed TINYINT/SMALLINT/MEDIUMINT/INT/BIGINT and unsigned values representable
+as int64 are exact (`Json.AsI64`); larger unsigned BIGINT is rejected, never
+truncated. Explicit supported UTF-8 text collation IDs 33/45/46/83/192/224/255
+are validated; empty strings and binary NULL bitmap are distinct. Unsupported
+decimal/float/date/time, binary/BLOB, enum/set, unknown charset, cursor and
+multi-result protocols fail explicitly, not coerced. `DecodePreparedColumn` and
+`DecodePreparedRow` also expose strict bounded pure decoders. The statement's
+metadata is checked before execution and against result metadata after execution;
+terminal server status must agree with the explicit transaction. Malformed
+framing, row/column/byte caps or unknown outcome closes the session; no automatic
+retry or replay. A pre-execute rejection reports `UnknownOutcome=false`, while a
+failure after attempted execute reports true (including result decoding failure).
+No remote/TLS or general SQL authorization claim; trusted templates only.
+
+```wang
+var parameters: List<mysql.PreparedParameter> = List.New();
+parameters.Push(mysql.Int64Parameter(7));
+const result = client.QueryPrepared("SELECT name FROM players WHERE id=?", parameters, 8, 1);
+if (result.Ok && result.Rows.Len() == 1) {
+    Io.Println(Json.AsString(result.Rows.Get(0).Get(0)));
+}
+```
+
+Actual cached MariaDB 11.8.10 ARM64 in a fresh disposable Kiri container (one
+CPU, 384 MiB, dynamic localhost only) passed both Mac VM and standalone
+native AOT: all signed integer widths including int64 minimum, uint64 limited
+to int64 maximum, typed UTF-8 bind and row, empty string versus NULL, explicit
+transaction status and rollback, missing rows, unsupported decimal/binary
+metadata and column limit pre-execution, row cap/unsigned overflow after
+execute and fresh explicit recovery. Two pure tests and one local TCP test
+(seven peer modes) passed VM/native; adjacent bounded-session two tests also
+passed. Strict package and integration ownership checks passed. Compiler
+SHA-256 `546a9c5a0192a0744d10e1406d94ca2b725a31470b21178aa0e72239a69e60d1`.
+`integration/RunPreparedSelect.sh` removes only its own container and scratch.
+No Oracle MySQL, remote server/TLS, or cross-platform production claim.

@@ -1,0 +1,48 @@
+import "../src/lib.wang" as mysql;
+
+fn Field(value:string) -> string {
+    const n=Bytes.New(1); n[0]=value.AsBytes().Len(); return Crypto.HexEncode(n)+Crypto.HexEncode(value);
+}
+fn Metadata(name:string,wireType:int32,flags:int32,charset:int32) -> bytes {
+    const fixed=Bytes.New(12);
+    fixed[0]=charset%256; fixed[1]=charset/256; fixed[6]=wireType; fixed[7]=flags%256; fixed[8]=flags/256;
+    return Crypto.HexDecodeBytes(Field("def")+Field("fixture")+Field("t")+Field("t")+Field(name)+Field(name)+"0c"+Crypto.HexEncode(fixed));
+}
+@Test
+fn PreparedBinaryRowsPreserveExactSignedWidthsUtf8EmptyAndNull() {
+    var columns:List<mysql.PreparedColumn> = List.New();
+    for t in [1,2,9,3,8] { const col=mysql.DecodePreparedColumn(Metadata("n",t,0,63)); Assert(col.Ok); columns.Push(col.Column); }
+    const unsigned=mysql.DecodePreparedColumn(Metadata("u",8,32,63)); Assert(unsigned.Ok); columns.Push(unsigned.Column);
+    for name in ["text","empty","nullable"] { const col=mysql.DecodePreparedColumn(Metadata(name,253,0,45)); Assert(col.Ok); columns.Push(col.Column); }
+    const row=mysql.DecodePreparedRow(Crypto.HexDecodeBytes("000004800080000080ff000000800000000000000080ffffffffffffff7f03e88cb600"),columns);
+    Assert(row.Ok); AssertEq(row.Values.Len(),9);
+    AssertEq(Json.AsI64(row.Values.Get(0)),-128);
+    AssertEq(Json.AsI64(row.Values.Get(1)),-32768);
+    AssertEq(Json.AsI64(row.Values.Get(2)),-8388608);
+    AssertEq(Json.AsI64(row.Values.Get(3)),-2147483648);
+    AssertEq(Json.AsI64(row.Values.Get(4)),-9223372036854775807-1);
+    AssertEq(Json.AsI64(row.Values.Get(5)),9223372036854775807);
+    AssertEq(Json.AsString(row.Values.Get(6)),"茶");
+    AssertEq(Json.Type(row.Values.Get(7)),"string"); AssertEq(Json.AsString(row.Values.Get(7)),"");
+    AssertEq(Json.Type(row.Values.Get(8)),"null");
+    const u32=mysql.DecodePreparedColumn(Metadata("u32",3,32,63)); var list:List<mysql.PreparedColumn> = List.New(); list.Push(u32.Column);
+    AssertEq(Json.AsI64(mysql.DecodePreparedRow(Crypto.HexDecodeBytes("0000ffffffff"),list).Values.Get(0)),4294967295);
+}
+@Test
+fn PreparedBinaryRowsRejectMalformedUnsupportedAndOverflow() {
+    for t in [4,5,10,12,246,245] { Assert(!mysql.DecodePreparedColumn(Metadata("bad",t,0,45)).Ok); }
+    Assert(!mysql.DecodePreparedColumn(Metadata("binary",252,16,63)).Ok);
+    Assert(!mysql.DecodePreparedColumn(Metadata("latin",253,0,8)).Ok);
+    Assert(!mysql.DecodePreparedColumn(Metadata("enum",254,256,45)).Ok);
+    Assert(!mysql.DecodePreparedColumn(Metadata("bad",253,0,45).Slice(0,8)).Ok);
+    var text:List<mysql.PreparedColumn> = List.New(); text.Push(mysql.DecodePreparedColumn(Metadata("s",253,0,45)).Column);
+    for hex in ["","010000","0001","0080","0000fb","000002e8","000001ff","000000ff"] {
+        const bad=mysql.DecodePreparedRow(Crypto.HexDecodeBytes(hex),text);
+        Assert(!bad.Ok && bad.Values.Len()==0);
+    }
+    const empty=mysql.DecodePreparedRow(Crypto.HexDecodeBytes("000000"),text); Assert(empty.Ok); AssertEq(Json.Type(empty.Values.Get(0)),"string");
+    const null=mysql.DecodePreparedRow(Crypto.HexDecodeBytes("0004"),text); Assert(null.Ok); AssertEq(Json.Type(null.Values.Get(0)),"null");
+    var unsigned:List<mysql.PreparedColumn> = List.New(); unsigned.Push(mysql.DecodePreparedColumn(Metadata("u",8,32,63)).Column);
+    const overflow=mysql.DecodePreparedRow(Crypto.HexDecodeBytes("0000ffffffffffffffff"),unsigned);
+    Assert(!overflow.Ok); AssertEq(overflow.Error,"unsigned_int64_overflow"); AssertEq(overflow.Values.Len(),0);
+}

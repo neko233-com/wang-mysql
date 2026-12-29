@@ -88,3 +88,62 @@ fn CommitAndExecuteUnknownAfterDispatchButPrepareFailureKnown() {
         AssertEq(done.Receive(),1);
     }
 }
+
+fn ColumnWire(kind:int32) -> string {
+    const fixed=Bytes.New(12); fixed[0]=63; fixed[6]=kind;
+    // 6 length-prefixed identifier fields: def, f, t, t, v, v.
+    return "03646566016601740174017601760c"+Crypto.HexEncode(fixed);
+}
+fn SelectPeer(address:Channel<string>,done:Channel<int>,mode:int32) {
+    const listener=Net.TcpListen("127.0.0.1:0"); Net.TcpSetNonblocking(listener,true); address.Send(Net.LocalAddr(listener));
+    const deadline=Time.NowUs()+2000000; var socket=Net.TcpAccept(listener);
+    while (socket==-1 && Time.NowUs()<deadline) { Time.SleepMs(1); socket=Net.TcpAccept(listener); }
+    if (socket<=0) { Net.Close(listener); done.Send(0); return; }
+    Net.TcpSetNonblocking(socket,false); Net.SetTimeout(socket,2000);
+    Net.TcpSendHex(socket,Wire(0,Greeting("mysql_native_password")));
+    if (ReadPacket(socket,1)=="") { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
+    Net.TcpSendHex(socket,Wire(2,"00000002000000"));
+    if (ReadPacket(socket,0)!="16"+Crypto.HexEncode("SELECT 1")) { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
+    var kind:int32=1; if (mode==3) { kind=246; }
+    Net.TcpSendHex(socket,Wire(1,"000100000001000000000000")+Wire(2,ColumnWire(kind))+Wire(3,"fe00000200"));
+    if (mode==3) {
+        const unexpected=ReadPacket(socket,0); Net.Close(socket); Net.Close(listener);
+        if (unexpected=="") { done.Send(1); } else { done.Send(0); } return;
+    }
+    if (!ReadPacket(socket,0).StartsWith("17")) { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
+    var actualKind:int32=1; if (mode==4) { actualKind=3; }
+    Net.TcpSendHex(socket,Wire(1,"01")+Wire(2,ColumnWire(actualKind))+Wire(3,"fe00000200"));
+    if (mode==4) { Net.Close(socket); Net.Close(listener); done.Send(1); return; }
+    if (mode==2) { Net.TcpSendHex(socket,Wire(5,"000001")); }
+    else if (mode==5) { Net.TcpSendHex(socket,"01001004"); }
+    else if (mode==0) { Net.TcpSendHex(socket,Wire(4,"000001")+Wire(5,"0000")); }
+    else if (mode==1) { Net.TcpSendHex(socket,Wire(4,"000001")+Wire(5,"000002")); }
+    else {
+        Net.TcpSendHex(socket,Wire(4,"00007f")+Wire(5,"fe00000200"));
+        if (ReadPacket(socket,0)!="1901000000") { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
+    }
+    Net.Close(socket); Net.Close(listener); done.Send(1);
+}
+@Test
+fn PreparedSelectBoundedRowsMetadataAndNoPartialResult() {
+    for mode in [0,1,2,3,4,5,6] {
+        const addr:Channel<string> = Channel.Create(1); const done:Channel<int> = Channel.Create(1);
+        wang func SelectPeer(addr,done,mode);
+        const client=mysql.ConnectLocalNative(addr.Receive(),"fixture","synthetic","fixture",1000,4096); Assert(client.Connected);
+        var rowLimit:int32=1; if (mode==0) { rowLimit=2; }
+        const result=client.QueryPrepared("SELECT 1",List.New(),4,rowLimit);
+        if (mode==6) { Assert(result.Ok && !result.UnknownOutcome); AssertEq(result.Columns.Len(),1); AssertEq(Json.AsI64(result.Rows.Get(0).Get(0)),127); client.Close(); }
+        else {
+            Assert(!result.Ok && result.Rows.Len()==0 && result.Columns.Len()==0 && !client.Connected);
+            AssertEq(result.UnknownOutcome,mode!=3);
+            if (mode==0) { AssertEq(result.Error,"invalid_integer_column"); }
+            if (mode==1) { AssertEq(result.Error,"result_row_limit"); }
+            if (mode==2) { AssertEq(result.Error,"invalid_packet_sequence"); }
+            if (mode==3) { AssertEq(result.Error,"column_type_unsupported"); }
+            if (mode==4) { AssertEq(result.Error,"result_metadata_changed"); }
+            if (mode==5) { AssertEq(result.Error,"response_limit"); }
+            Assert(!client.QueryPrepared("SELECT 1",List.New(),4,1).Ok);
+        }
+        AssertEq(done.Receive(),1);
+    }
+}
