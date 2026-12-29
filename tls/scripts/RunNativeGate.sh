@@ -32,7 +32,6 @@ mysql_tls = { git_package = { origin = "https://github.com/neko233-com/wang-mysq
 MANIFEST
 cd "$scratch/app"
 "$scratch/wang" get . --install mysql_tls --commit "$pin" --reachable
-"$scratch/wang" get . --install mysql --commit "$pin" --reachable
 python3 -B -c 'import sys,tomllib; d=tomllib.load(open("wang.lock","rb")); rows={r["name"]:r for r in d["packages"]}; assert d["version"]==3 and set(rows)=={"mysql","mysql_tls"} and rows["mysql_tls"]["subdir"]=="tls" and all(r["commit"]==sys.argv[1] and r["git"]=="https://github.com/neko233-com/wang-mysql" for r in rows.values()); print("exact cold same-snapshot mysql+tls v3 lock",sys.argv[1])' "$pin"
 "$scratch/wang" check --ownership
 if [[ -z "${WANG_TLS_STATIC_ARCHIVE:-}" ]]; then

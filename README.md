@@ -216,3 +216,9 @@ SSLRequest transport. Root remains portable plaintext and does not import TLS.
 Use same-snapshot root/child installed application lock and trusted raw TLS
 archive. No DNS, downgrade, remote Oracle modern authentication or general
 production guarantee. See the child for exact scoped proof.
+
+Actual cold-installed [TLS child proof](tls/README.md) at same-snapshot
+`af0be60a5d17c67b7bbae1f50db364ef97c73a4f`: verified native x64 TLS1.3
+required server MariaDB11.8.10, 10 sessions, wrong CA/name/password,
+independent plaintext rejection and confirmed typed DECIMAL/BLOB/UTF8
+transaction. Exact disposable Kiri network/container and cold cache removed.

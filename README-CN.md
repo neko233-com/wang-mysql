@@ -114,3 +114,8 @@ Mac VM/native 仍通过，严格 ownership。可选 native TLS 实际验收
 SSLRequest transport，根包保持无 TLS 依赖。使用同一不可变 root/child
 应用 lock 及可信 raw TLS archive，禁止 DNS/降级；不宣称现代 Oracle
 认证、远程及完整生产保证。
+
+同仓库 `af0be60a5d17c67b7bbae1f50db364ef97c73a4f` cold lock 实际
+native x64 TLS1.3 必须的 MariaDB11.8.10 通过 10 次新连接、错误
+CA/名称/密码、独立明文拒绝及确认 typed DECIMAL/BLOB/UTF8 事务。
+详见 [TLS 子包验收](tls/README.md)，只清理自有内部网络/容器/cache。

@@ -16,9 +16,9 @@ mysql = { git = "https://github.com/neko233-com/wang-mysql", branch = "main" }
 mysql_tls = { git_package = { origin = "https://github.com/neko233-com/wang-mysql", branch = "main", subdir = "tls" } }
 ```
 
-Install both aliases at one exact reviewed reachable public commit with
-`wang get . --install mysql_tls --commit <commit> --reachable` and
-`wang get . --install mysql --commit <commit> --reachable`. The app v3 lock
+Install the child alias at one exact reviewed reachable public commit with
+`wang get . --install mysql_tls --commit <commit> --reachable`; the resolver
+installs both root and child together. The app v3 lock
 must bind root and child to the **same** immutable commit; no tracked
 self-referential child lock. Use Wang raw TLS core
 `96b4a7a72eac930919a0bb7f5cccf26020bec40a` or newer, explicit matching
@@ -60,3 +60,25 @@ exposure. Synthetic random credentials, CA/key, strict require_secure_transport
 and TLS1.3, independent plaintext CLI rejection and confirmed committed
 row. Wrong CA/name/password and 10 fresh sessions verify handle close.
 It never touches existing user databases or downloads images.
+
+## Actual acceptance
+
+Cold public same-snapshot source `af0be60a5d17c67b7bbae1f50db364ef97c73a4f`,
+v3 application lock SHA-256
+`7207e7d867e9f1d2c56a8d0a7e4b9363d5c95e60414107ea43ef6eff5f9fedcd`.
+Strict installed consumer checked 5 modules/212 functions/35 structs, then
+ordinary package native build produced x64 musl static ELF SHA-256
+`1105a690f4560d2dbb343e22d1c7124156a087a7e5b4874a10c9a6baba2a7ea4`.
+Compiler `abd2cf4a27d82b7b302a1d3ef65206443a989156a9d6f833920939f9d02309a3`;
+trusted raw archive `9bda5bfc1e5182466f9e6c549024d1f9ea379581528a81cf1ae3f8aca7ab0292`.
+
+Actual cached MariaDB11.8.10 ARM64 TLS-required server (384 MiB/one CPU)
+and Linux x64 static Wang client (128 MiB/one CPU), connected only over an
+owned internal Kiri network, no host port. Independent plaintext CLI rejected;
+each of ten fresh verified client sessions observed server SSL_VERSION
+`TLSv1.3`. Wrong CA/name/password all failed closed; prepared exact DECIMAL,
+raw binary NUL/non-UTF8 and UTF-8 typed transaction committed and independently
+observed via disposable server admin connection. Exact container/network and
+cold cache/build/credentials removed. Root SSLRequest mock proves no auth
+response generated/sent before successful upgrade. No existing user DB,
+external service, Oracle modern auth or other platform acceptance.
