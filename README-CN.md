@@ -121,3 +121,5 @@ CA/名称/密码、独立明文拒绝及确认 typed DECIMAL/BLOB/UTF8 事务。
 详见 [TLS 子包验收](tls/README.md)，只清理自有内部网络/容器/cache。
 
 可选 TLS 子包已复用核心 tlsraw 传输；实际 TLS1.3 专用临时 MariaDB11.8.10、强类型事务及信任/认证负例 Linux x64 原生验证通过，新同仓精确冷安装验收已通过；根包无 TLS 依赖，见 tls/README.md。
+
+现代 MySQL `caching_sha2_password` 可选 TLS 子包增加 `ConnectTlsCachingSha2`：固定显式可信 CA/名称、先 TLS 验证后才生成挑战或发送完整 NUL 结尾密码，快速/完整/一次同插件切换，最终 OK 才成功。拒绝明文现代认证、RSA 公钥回退、插件降级、重复完整密码、未知报文与超时，不自动重试。Mac VM/native 新2/2 各（16 合成模式），原相邻4/4 各，独立 Linux x64 TLS 合成协议21/21。实际 Oracle MySQL 本机8.4.5/9.3.0 因缺 Abseil 动态库无法启动，未改本机软件或数据库；未宣称真实现代 MySQL 验收。

@@ -1,0 +1,67 @@
+import "../src/lib.wang" as mysql;
+const Nonce:string="0102030405060708090a0b0c0d0e0f1011121314";
+const Nonce2:string="15161718191a1b1c1d1e1f202122232425262728";
+const Response1:string="746ebe205d56a0707acb3e796e834e0dd7b1d61743b26bd5202c7a623230c7c9";
+const Response2:string="d4bc185f58a605563f3cf5c7358cd93e7c05d2028a6e29d87a84465723e50623";
+fn HexByte(value:int32)->string{const raw=Bytes.New(1);raw[0]=value;return Crypto.HexEncode(raw);}
+fn Packet(seq:int32,payload:string)->string{const n=payload.Len()/2;return HexByte(n%256)+HexByte(n/256%256)+HexByte(n/65536)+HexByte(seq)+payload;}
+fn Prefix()->string{var zeros="";for i in 0..23{zeros+="00";}return "0daa0800000010002d"+zeros;}
+fn Greeting(mode:int32)->string{
+    var caps="0daa";if(mode==0){caps="0da2";}var plugin="caching_sha2_password";if(mode==1){plugin="mysql_native_password";}
+    var reserved="";for i in 0..10{reserved+="00";}
+    var length="15";if(mode==14){length="10";}
+    return "0a"+Crypto.HexEncode("8.4.5")+"00"+"01000000"+"0102030405060708"+"00"+caps+"2d"+"0200"+"0800"+length+reserved+"090a0b0c0d0e0f1011121314"+"00"+Crypto.HexEncode(plugin)+"00";
+}
+class MockCaching implements mysql.BoundedTransport{
+    Mode:int32;Input:bytes;Offset:int32;Secure:bool;Phase:int32;Log:Channel<int>;
+    fn ReadExact(count:int32,deadline:int64)->mysql.TransportRead{
+        if(self.Offset+count>self.Input.Len()){return new mysql.TransportRead{Ok:false,Error:"unexpected_read",Data:Bytes.New(0)};}
+        const value=self.Input.Slice(self.Offset,self.Offset+count);self.Offset+=count;return new mysql.TransportRead{Ok:true,Error:"",Data:value};
+    }
+    fn Feed(hex:string){self.Input=Crypto.HexDecodeBytes(hex);self.Offset=0;}
+    fn WriteAll(data:bytes,deadline:int64)->mysql.TransportWrite{
+        const hex=Crypto.HexEncode(data);
+        if(self.Phase==0){self.Log.Send(1);self.Phase=1;return new mysql.TransportWrite{Ok:!self.Secure&&hex==Packet(1,Prefix()),Error:"ssl_request_mismatch"};}
+        if(!self.Secure){self.Log.Send(99);return new mysql.TransportWrite{Ok:false,Error:"credential_before_trust"};}
+        if(self.Phase==1){
+            self.Log.Send(3);self.Phase=2;var auth=Response1;if(self.Mode==12){auth="";}
+            const expected=Prefix()+Crypto.HexEncode("fixture")+"00"+HexByte(auth.Len()/2)+auth+Crypto.HexEncode("wang")+"00"+Crypto.HexEncode("caching_sha2_password")+"00";
+            if(hex!=Packet(2,expected)){return new mysql.TransportWrite{Ok:false,Error:"challenge_mismatch"};}
+            if(self.Mode==3){self.Feed(Packet(3,"0103")+Packet(4,"00000002000000"));}
+            else if(self.Mode==4||self.Mode==8){self.Feed(Packet(3,"0104"));}
+            else if(self.Mode==5){self.Feed(Packet(3,"fe"+Crypto.HexEncode("caching_sha2_password")+"00"+Nonce2+"00"));}
+            else if(self.Mode==6){self.Feed(Packet(3,"fe"+Crypto.HexEncode("mysql_native_password")+"00"+Nonce2+"00"));}
+            else if(self.Mode==7){self.Feed(Packet(3,"0103")+Packet(4,"0104"));}
+            else if(self.Mode==9){self.Feed(Packet(3,"0105"));}
+            else if(self.Mode==10){self.Feed(Packet(4,"0103"));}
+            else if(self.Mode==11){self.Feed(Packet(3,"ff1504"+Crypto.HexEncode("#28000denied")));}
+            else if(self.Mode==13){self.Feed(Packet(3,"010400"));}
+            else {self.Feed(Packet(3,"00000002000000"));}
+            return new mysql.TransportWrite{Ok:true,Error:""};
+        }
+        if(self.Phase==2&&self.Mode==5){self.Log.Send(4);self.Phase=3;if(hex!=Packet(4,Response2)){return new mysql.TransportWrite{Ok:false,Error:"switch_challenge_mismatch"};}self.Feed(Packet(5,"0103")+Packet(6,"00000002000000"));return new mysql.TransportWrite{Ok:true,Error:""};}
+        if(self.Phase==2&&(self.Mode==4||self.Mode==8)){self.Log.Send(5);self.Phase=3;if(hex!=Packet(4,Crypto.HexEncode("secret")+"00")){return new mysql.TransportWrite{Ok:false,Error:"full_auth_mismatch"};}if(self.Mode==8){self.Feed(Packet(5,"0104"));}else{self.Feed(Packet(5,"00000002000000"));}return new mysql.TransportWrite{Ok:true,Error:""};}
+        self.Log.Send(99);return new mysql.TransportWrite{Ok:false,Error:"unexpected_replay"};
+    }
+    fn UpgradeTls(deadline:int64)->mysql.TransportWrite{self.Log.Send(2);if(self.Mode==2){return new mysql.TransportWrite{Ok:false,Error:"trust_rejected"};}self.Secure=true;return new mysql.TransportWrite{Ok:true,Error:""};}
+    fn Close(){self.Log.Send(6);}
+}
+@Test
+fn ExactCachingSha2ChallengeVector(){
+    const r=mysql.CachingSha2PasswordResponse("secret",Nonce);Assert(r.Ok);AssertEq(r.ResponseHex,Response1);
+    AssertEq(mysql.CachingSha2PasswordResponse("secret",Nonce2.ToUpper()).ResponseHex,Response2);
+    const empty=mysql.CachingSha2PasswordResponse("",Nonce);Assert(empty.Ok);AssertEq(empty.ResponseHex,"");
+    Assert(!mysql.CachingSha2PasswordResponse("secret",Nonce+"00").Ok);Assert(!mysql.CachingSha2PasswordResponse("secret","gg"+Nonce.Substr(2,38)).Ok);Assert(!mysql.CachingSha2PasswordResponse("bad\u{0000}secret",Nonce).Ok);
+}
+@Test
+fn MandatoryTlsFastFullAndNoAuthReplay(){
+    for mode in 0..16{
+        const log:Channel<int> = Channel.Create(10);const session=new mysql.BoundedSession{Transport:new MockCaching{Mode:mode,Input:Crypto.HexDecodeBytes(Packet(0,Greeting(mode))),Offset:0,Secure:false,Phase:0,Log:log},Connected:true,State:"handshake",Error:"",TimeoutMs:1000,Limit:4096,Remaining:4096,DeadlineUs:Time.NowUs()+1000000};
+        var password="secret";if(mode==12){password="";}if(mode==15){password="bad\u{0000}secret";}
+        const ok=session.AuthenticateCachingSha2Tls("fixture",password,"wang");const accepted=mode==3||mode==4||mode==5||mode==12;
+        AssertEq(ok,accepted);if(accepted){Assert(session.Connected);AssertEq(session.State,"idle");session.Close();}else{Assert(!session.Connected);AssertEq(session.State,"closed");}
+        if(mode==0||mode==1||mode==14||mode==15){AssertEq(log.Receive(),6);}
+        else{AssertEq(log.Receive(),1);AssertEq(log.Receive(),2);if(mode!=2){AssertEq(log.Receive(),3);if(mode==5){AssertEq(log.Receive(),4);}if(mode==4||mode==8){AssertEq(log.Receive(),5);}}AssertEq(log.Receive(),6);}
+        AssertEq(log.Len(),0);
+    }
+}
