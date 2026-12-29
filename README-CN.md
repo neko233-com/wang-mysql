@@ -119,3 +119,5 @@ SSLRequest transport，根包保持无 TLS 依赖。使用同一不可变 root/c
 native x64 TLS1.3 必须的 MariaDB11.8.10 通过 10 次新连接、错误
 CA/名称/密码、独立明文拒绝及确认 typed DECIMAL/BLOB/UTF8 事务。
 详见 [TLS 子包验收](tls/README.md)，只清理自有内部网络/容器/cache。
+
+可选 TLS 子包已复用核心 tlsraw 传输；实际 TLS1.3 专用临时 MariaDB11.8.10、强类型事务及信任/认证负例 Linux x64 原生验证通过，新的同仓冷安装验收仍待；根包无 TLS 依赖，见 tls/README.md。

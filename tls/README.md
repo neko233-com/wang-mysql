@@ -1,8 +1,8 @@
 # wang-mysql-tls
 
 Optional native Linux x64 static TLS1.3 transport for the **existing bounded**
-MySQL/MariaDB root client. Root code remains TLS-free. This package owns
-TCP/TLS byte windows and certificate verification; root owns mandatory
+MySQL/MariaDB root client. Root code remains TLS-free. The shared optional core `tlsraw` package owns
+TCP/TLS byte windows and certificate verification; this package and root own mandatory
 SSLRequest/authentication, packet sequencing, prepared DML/typed SELECT,
 transaction state and known/unknown dispatch semantics.
 
@@ -20,8 +20,8 @@ Install the child alias at one exact reviewed reachable public commit with
 `wang get . --install mysql_tls --commit <commit> --reachable`; the resolver
 installs both root and child together. The app v3 lock
 must bind root and child to the **same** immutable commit; no tracked
-self-referential child lock. Use Wang raw TLS core
-`96b4a7a72eac930919a0bb7f5cccf26020bec40a` or newer, explicit matching
+self-referential child lock. Use Wang optional shared tlsraw core
+`d9bab37daee7e657938592608fd75c2f3614e76f` or newer, explicit matching
 trusted `WANG_TLS_STATIC_ARCHIVE` and `WANG_TLS_UNWIND_ARCHIVE`; build native
 `x86_64-unknown-linux-musl` only. VM/WBC and other AOT targets are unsupported.
 
@@ -82,3 +82,16 @@ observed via disposable server admin connection. Exact container/network and
 cold cache/build/credentials removed. Root SSLRequest mock proves no auth
 response generated/sent before successful upgrade. No existing user DB,
 external service, Oracle modern auth or other platform acceptance.
+
+Shared tlsraw transport extraction changes only the optional adapter. Actual
+new shared-pipe source revalidation: exact frozen Mac Wang compiler SHA256
+`2aa7241d357f2ec864f8c900bb209034dd761345bdf282c3cfbff1259511ee73`, raw native TLS archive SHA256 `9bda5bfc1e5182466f9e6c549024d1f9ea379581528a81cf1ae3f8aca7ab0292`,
+Linux x64 static client ELF `b7f425552fb37fd8431f20a2002a04bbd92bc23eca9cc5d250c131fd19c6c6f7`
+(strict consumer/native static compile). Disposable cached MariaDB11.8.10
+ARM64 Kiri 384MiB/1CPU + x64 client128MiB/1CPU, private internal network,
+TLS1.3 required, real SSLRequest/native-password verified, typed transaction,
+wrong CA/name/password and ten fresh connections passed. Independent server
+confirmed committed row `1:123.40:00FF78`; owned network/container/credentials
+removed. This is the new shared-pipe local-source proof, separate from the
+original cold public adapter receipt; new exact cold package gate pending.
+No actual user DB, external service, or generalized platform claim.
