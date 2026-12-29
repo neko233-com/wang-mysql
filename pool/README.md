@@ -82,3 +82,5 @@ Reproduce `CWANG=0 WANG_GATE_COMPILER=wang bash RunLocalTests.sh` and
 CWANG=0; own cached disposable server only). For exact installed package,
 replace local with reviewed public root+pool commit and keep two-row
 application v3 lock; `WANG_GATE_COMPILE_ONLY=1` stops before database.
+
+Exact public source `381609fec934305ae151c9325acec0daf19e6703` cold install: two-row root/member v3 lock `27dce8bce2b109832722e4d788904363cb119474a3f2acae640b4949add18348` unchanged after Git-disabled strict ownership5/243/42 and CWANG=0 native Linux amd64 static link (`d356a175fb8209c20694cd3a9f5cf0a4b39dbeefbf3fbc68c232cc0a079ef1e7`, same compiler f53016a). Compile-only was intentional; no second database run.
