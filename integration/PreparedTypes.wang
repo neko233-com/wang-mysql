@@ -1,0 +1,35 @@
+// Disposable fixture only; independent observer creates/verifies schema.
+import "../src/lib.wang" as mysql;
+fn main() {
+    const args=Os.Args(); AssertEq(args.Len(),2);
+    const port=ParseI64(args[0]); const secret=args[1]; const address="127.0.0.1:"+ToString(port);
+    const observer=mysql.Connect("127.0.0.1",port,"root",secret,"wang");
+    Assert(observer.Exec("CREATE TABLE typed_fixture (id BIGINT PRIMARY KEY, wide DECIMAL(65,38), u DECIMAL(6,2) UNSIGNED, fraction DECIMAL(3,3), whole DECIMAL(6,0), raw BLOB, fixed_value BINARY(3), empty_value VARBINARY(10), null_value BLOB NULL, null_decimal DECIMAL(10,2) NULL) ENGINE=InnoDB").Ok);
+    const session=mysql.ConnectLocalNative(address,"root",secret,"wang",2000,65536); Assert(session.Connected);
+    const large="-123456789012345678901234567.12345678901234567890123456789012345678";
+    var params:List<mysql.PreparedParameter> = List.New(); params.Push(mysql.Int64Parameter(1)); params.Push(mysql.DecimalParameter(large,65,38)); params.Push(mysql.DecimalParameter("9999.00",6,2)); params.Push(mysql.DecimalParameter("0.123",3,3)); params.Push(mysql.DecimalParameter("-123456",6,0)); params.Push(mysql.BytesParameter(Crypto.HexDecodeBytes("00ff78"))); params.Push(mysql.BytesParameter(Crypto.HexDecodeBytes("78"))); params.Push(mysql.BytesParameter(Bytes.New(0))); params.Push(mysql.NullParameter()); params.Push(mysql.NullParameter());
+    const invalid=session.ExecPrepared("INSERT INTO typed_fixture VALUES (?,?,?,?,?,?,?,?,?,?)",[mysql.DecimalParameter("1e2",4,2)]); Assert(!invalid.Ok && !invalid.UnknownOutcome && session.Connected);
+    Assert(session.Begin().Ok);
+    const written=session.ExecPrepared("INSERT INTO typed_fixture VALUES (?,?,?,?,?,?,?,?,?,?)",params);
+    if (!written.Ok) { Io.Println(written.Error); }
+    Assert(written.Ok && written.Affected==1);
+    const query="SELECT wide,u,fraction,whole,raw,fixed_value,empty_value,null_value,null_decimal FROM typed_fixture WHERE id=?";
+    const result=session.QueryPreparedTyped(query,[mysql.Int64Parameter(1)],16,4);
+    if (!result.Ok) { Io.Println(result.Error); }
+    Assert(result.Ok && !result.UnknownOutcome && session.State=="transaction");
+    AssertEq(result.Columns.Len(),9); AssertEq(result.Rows.Len(),1);
+    const row=result.Rows.Get(0);
+    AssertEq(row.Get(0).Kind,"decimal"); AssertEq(row.Get(0).Text,large); AssertEq(result.Columns.Get(0).Precision,65); AssertEq(result.Columns.Get(0).Scale,38);
+    AssertEq(row.Get(1).Text,"9999.00"); Assert(result.Columns.Get(1).Unsigned); AssertEq(result.Columns.Get(1).Precision,6);
+    AssertEq(row.Get(2).Text,"0.123"); AssertEq(result.Columns.Get(2).Precision,3); AssertEq(result.Columns.Get(2).Scale,3); AssertEq(row.Get(3).Text,"-123456");
+    AssertEq(row.Get(4).Kind,"bytes"); AssertEq(Crypto.HexEncode(row.Get(4).Data),"00ff78"); AssertEq(Crypto.HexEncode(row.Get(5).Data),"780000"); AssertEq(row.Get(6).Kind,"bytes"); AssertEq(row.Get(6).Data.Len(),0); AssertEq(row.Get(7).Kind,"null"); AssertEq(row.Get(8).Kind,"null");
+    Assert(session.Commit().Ok);
+    const legacy=session.QueryPrepared(query,[mysql.Int64Parameter(1)],16,4); Assert(legacy.Ok); AssertEq(Json.AsString(legacy.Rows.Get(0).Get(0)),large); AssertEq(Json.AsString(legacy.Rows.Get(0).Get(4)),"00ff78"); AssertEq(legacy.Columns.Get(4).Kind,"bytes"); AssertEq(Json.Type(legacy.Rows.Get(0).Get(7)),"null");
+    const verified=observer.Query("SELECT CAST(wide AS CHAR), HEX(raw), HEX(fixed_value), null_value IS NULL FROM typed_fixture WHERE id=1"); Assert(verified.Ok); AssertEq(verified.Rows.Get(0).Get(0),large); AssertEq(verified.Rows.Get(0).Get(1),"00FF78"); AssertEq(verified.Rows.Get(0).Get(2),"780000"); AssertEq(verified.Rows.Get(0).Get(3),"1");
+    const duplicate=session.ExecPrepared("INSERT INTO typed_fixture VALUES (?,?,?,?,?,?,?,?,?,?)",params);
+    Assert(!duplicate.Ok && duplicate.UnknownOutcome && duplicate.ServerErrorCode>0 && !session.Connected);
+    const fresh=mysql.ConnectLocalNative(address,"root",secret,"wang",2000,65536); Assert(fresh.Connected);
+    Assert(fresh.QueryPreparedTyped(query,[mysql.Int64Parameter(1)],16,4).Ok); fresh.Close();
+    Assert(observer.Exec("DROP TABLE typed_fixture").Ok); observer.Close();
+    Io.Println("MariaDB exact DECIMAL precision/scale, raw BLOB/VARBINARY/NULL, typed bind and observed commit passed");
+}

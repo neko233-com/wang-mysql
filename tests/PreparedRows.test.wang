@@ -31,7 +31,7 @@ fn PreparedBinaryRowsPreserveExactSignedWidthsUtf8EmptyAndNull() {
 @Test
 fn PreparedBinaryRowsRejectMalformedUnsupportedAndOverflow() {
     for t in [4,5,10,12,246,245] { Assert(!mysql.DecodePreparedColumn(Metadata("bad",t,0,45)).Ok); }
-    Assert(!mysql.DecodePreparedColumn(Metadata("binary",252,16,63)).Ok);
+    const raw=mysql.DecodePreparedColumn(Metadata("binary",252,16,63)); Assert(raw.Ok && raw.Column.Kind=="bytes");
     Assert(!mysql.DecodePreparedColumn(Metadata("latin",253,0,8)).Ok);
     Assert(!mysql.DecodePreparedColumn(Metadata("enum",254,256,45)).Ok);
     Assert(!mysql.DecodePreparedColumn(Metadata("bad",253,0,45).Slice(0,8)).Ok);

@@ -102,8 +102,8 @@ result escapes an error.
 Signed TINYINT/SMALLINT/MEDIUMINT/INT/BIGINT and unsigned values representable
 as int64 are exact (`Json.AsI64`); larger unsigned BIGINT is rejected, never
 truncated. Explicit supported UTF-8 text collation IDs 33/45/46/83/192/224/255
-are validated; empty strings and binary NULL bitmap are distinct. Unsupported
-decimal/float/date/time, binary/BLOB, enum/set, unknown charset, cursor and
+are validated; empty strings and binary NULL bitmap are distinct. The original scalar lane rejected decimal/binary before the additive typed extension below. Unsupported
+float/date/time, enum/set, unknown charset, cursor and
 multi-result protocols fail explicitly, not coerced. `DecodePreparedColumn` and
 `DecodePreparedRow` also expose strict bounded pure decoders. The statement's
 metadata is checked before execution and against result metadata after execution;
@@ -126,11 +126,60 @@ Actual cached MariaDB 11.8.10 ARM64 in a fresh disposable Kiri container (one
 CPU, 384 MiB, dynamic localhost only) passed both Mac VM and standalone
 native AOT: all signed integer widths including int64 minimum, uint64 limited
 to int64 maximum, typed UTF-8 bind and row, empty string versus NULL, explicit
-transaction status and rollback, missing rows, unsupported decimal/binary
-metadata and column limit pre-execution, row cap/unsigned overflow after
+transaction status and rollback, missing rows, previously unsupported decimal/binary
+metadata and column limit pre-execution (new typed extension below), row cap/unsigned overflow after
 execute and fresh explicit recovery. Two pure tests and one local TCP test
 (seven peer modes) passed VM/native; adjacent bounded-session two tests also
 passed. Strict package and integration ownership checks passed. Compiler
 SHA-256 `546a9c5a0192a0744d10e1406d94ca2b725a31470b21178aa0e72239a69e60d1`.
 `integration/RunPreparedSelect.sh` removes only its own container and scratch.
 No Oracle MySQL, remote server/TLS, or cross-platform production claim.
+
+## Exact DECIMAL and raw binary prepared parameters/results
+
+`DecimalParameter(value, precision, scale)` binds NEWDECIMAL as exact
+canonical base-10 text, without float conversion. Precision 1–65, scale
+0–38 and ≤precision, exactly that many fractional digits, integer digits
+within declared precision (DECIMAL(M,M) allows one leading zero), no plus,
+exponent, leading integer zeros, implicit rounding or malformed ASCII.
+The parameter contract validates the supplied value/precision/scale; the
+server's target schema and SQL mode decide its own conversion/rounding.
+`BytesParameter(bytes)` binds BLOB bytes up to 64 KiB, including NUL and
+non-UTF8; empty bytes and `NullParameter()` are distinct.
+
+`BoundedSession.QueryPreparedTyped` returns `TypedQueryResult` with
+`PreparedValue.Kind` = `int64|string|decimal|bytes|null`, exact
+`Integer`, `Text` and raw `Data:bytes`, plus `PreparedColumn` metadata
+including original collation, flags, column length, decimal precision and
+scale. NEWDECIMAL validates declared precision/scale, unsigned negative
+rejection and exact textual digits, never a float. BLOB/VARBINARY/BINARY with
+binary charset are raw bytes, including embedded NUL/non-UTF8 and server
+fixed-width padding, bounded by metadata and session packet/row/byte limits.
+Text collations retain strict UTF8 validation; unsupported types remain
+explicit errors. `DecodePreparedTypedRow` is the corresponding pure decoder.
+Pre/post-execute metadata is checked; malformed/oversized result after
+dispatch fails closed with no partial rows, same known/unknown/no-replay
+contract.
+
+Existing `QueryPrepared` and `DecodePreparedRow` retain JSON scalar API:
+decimal is the exact text string, binary is **lowercase hex** (not text and
+not decoded UTF8), null remains JSON null. Inspect `PreparedColumn.Kind`;
+prefer typed rows for raw bytes and to avoid hex materialization. No
+float/date/time/enum/set/general binary types, TLS or remote guarantee.
+
+Actual cached disposable MariaDB 11.8.10 ARM64 Kiri (one CPU/384 MiB, dynamic
+localhost) passed Mac VM/native AOT: DECIMAL(65,38) exact signed text,
+unsigned DECIMAL(6,2), DECIMAL(M,M), scale-zero whole, raw BLOB NUL/non-UTF8,
+BINARY zero padding, empty VARBINARY and SQL NULL, typed DML binds,
+transaction/independently observed commit, rejected local decimal before
+dispatch, duplicate error/uncertainty and explicit fresh recovery. Legacy
+JSON typed metadata and exact hex/text mapping verified. Adjacent actual
+prepared SELECT fixture again passed VM/native signed integers/UTF8/null/
+empty, unsupported float/date metadata, row/column cap and reconnect.
+Two new pure tests plus five adjacent row/session tests passed independently
+VM/native; strict package and both integration consumers passed. Compiler
+SHA-256 `0f590264dd981e5ed89134564013dd07202814c3530a22d99e8da4943820d84b`.
+`integration/RunPreparedTypes.sh` executes both fixtures in its own temporary
+MariaDB container and removes that exact container and build scratch.
+No existing database, TLS, remote Oracle MySQL or cross-platform production
+acceptance claim.

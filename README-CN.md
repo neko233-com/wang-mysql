@@ -46,7 +46,7 @@ Wang 1.0.9 macOS arm64：定向 VM/Native 各 6/6；`integration/PreparedDml.wan
 标量行，错误不返回部分数据。TINYINT/SMALLINT/MEDIUMINT/INT/BIGINT
 保持精确 int64；超出 int64 的 unsigned BIGINT 明确拒绝；支持明确列出的
 UTF-8 collation（33/45/46/83/192/224/255），NULL 与空字符串区分。
-decimal/float/date/time、binary/BLOB、enum/set、未知字符集、cursor
+原始标量阶段曾拒绝 decimal/binary；下方扩展后仍不支持 float/date/time、enum/set、未知字符集、cursor
 和多结果集不静默转换。纯解码器为 `DecodePreparedColumn`、
 `DecodePreparedRow`。预执行元数据和执行返回元数据核验，终止状态
 必须符合显式事务；错误关闭，无部分结果、自动重试或重放。执行前错误
@@ -56,8 +56,38 @@ native-password，不宣称远程/TLS/通用 SQL 授权或完整数据库兼容�
 真实隔离 MariaDB 11.8.10 ARM64 Kiri（1 CPU/384 MiB，动态本地端口）
 Mac VM 与原生 AOT 均通过：各 signed 整数最小值、unsigned int64
 上限、UTF-8 参数及返回值、NULL/空字符串、显式事务状态与回滚、
-空结果、执行前不支持 decimal/binary 和列数上限、执行后行数上限及
+空结果、该阶段执行前不支持 decimal/binary（下方扩展）和列数上限、执行后行数上限及
 unsigned 溢出、显式重新连接。两个纯解码测试及一组 7 TCP 场景
 VM/native 均通过，既有相邻两测试也通过；包和集成严格 ownership
 通过。仅清理自己的临时容器及构建文件，未验证 Oracle MySQL/TLS
 或跨平台生产。
+
+## 精确 DECIMAL / 原始二进制预编译参数及结果
+
+`DecimalParameter(value,precision,scale)` 以 NEWDECIMAL 精确十进制
+文本绑定，不经过浮点数；precision 1–65、scale 0–38 且 ≤precision，
+整数位及精确小数位校验，拒绝科学计数法、+、多余前导零、隐式舍入。
+DECIMAL(M,M) 允许整数零。参数校验只约束输入；服务端目标字段和 SQL
+模式决定自身转换。`BytesParameter(bytes)` ≤64 KiB，保留 NUL、非 UTF-8
+及空二进制，与 NULL 不同。
+
+`QueryPreparedTyped` 返回 `PreparedValue.Kind` 分为 int64/string/
+decimal/bytes/null，精确 Integer、Text 和原始 Data:bytes；列元数据含
+长度、precision/scale。NEWDECIMAL 严格校验数值范围/小数位及 unsigned，
+不转浮点；BLOB/VARBINARY/BINARY 按 binary charset 原样保留，包含固定宽度
+补零、非 UTF-8。错误不返回部分行，执行后畸形/超限关闭且结果未知，
+不自动重放。纯解码器 `DecodePreparedTypedRow`。旧
+`QueryPrepared` / `DecodePreparedRow` 保留 JSON 标量兼容，
+decimal 为原精确文本，bytes 为小写十六进制文本（非 UTF-8 解码），
+NULL 为 JSON null；通过列 Kind 区分，优先新 typed API。
+未支持 float/date/time/enum/set、通用二进制类型或远程/TLS。
+
+真实独立 MariaDB 11.8.10 ARM64 Kiri（1 CPU/384 MiB，动态本地端口）
+Mac VM/native AOT 均通过：DECIMAL(65,38)、unsigned DECIMAL(6,2)、
+DECIMAL(M,M)、scale=0，BLOB 非 UTF-8/NUL、BINARY 补零、
+空 VARBINARY/NULL，类型化绑定、事务/独立连接确认提交、本地非法 decimal
+未派发、重复错误未知关闭及显式重连。旧 JSON 精确十进制/hex 兼容通过。
+相邻实际 SELECT 的整数/UTF-8/NULL/空值、float/date 拒绝及行列上限
+VM/native 也通过。新增 2 纯测试及相邻 5 定向 VM/native，严格 ownership。
+`integration/RunPreparedTypes.sh` 只清理自有临时容器和构建；无现有用户
+数据库、远程 Oracle MySQL、TLS 或跨平台生产保证。

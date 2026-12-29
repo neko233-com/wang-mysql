@@ -104,7 +104,7 @@ fn SelectPeer(address:Channel<string>,done:Channel<int>,mode:int32) {
     if (ReadPacket(socket,1)=="") { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
     Net.TcpSendHex(socket,Wire(2,"00000002000000"));
     if (ReadPacket(socket,0)!="16"+Crypto.HexEncode("SELECT 1")) { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
-    var kind:int32=1; if (mode==3) { kind=246; }
+    var kind:int32=1; if (mode==3) { kind=4; }
     Net.TcpSendHex(socket,Wire(1,"000100000001000000000000")+Wire(2,ColumnWire(kind))+Wire(3,"fe00000200"));
     if (mode==3) {
         const unexpected=ReadPacket(socket,0); Net.Close(socket); Net.Close(listener);

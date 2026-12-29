@@ -531,16 +531,37 @@ pub fn DecodeOkPacket(payload: string) -> MySqlRows {
 
 // One-shot COM_STMT_EXECUTE parameter codec. The server binds values to '?'.
 pub class PreparedParameter {
-    Kind: string;
-    Text: string;
-    Integer: int64;
-    Boolean: bool;
+    Kind:string; Text:string; Integer:int64; Boolean:bool; Data:bytes; Precision:int32; Scale:int32;
 }
-
-pub fn TextParameter(value: string) -> PreparedParameter { return new PreparedParameter { Kind: "text", Text: value, Integer: 0, Boolean: false }; }
-pub fn Int64Parameter(value: int64) -> PreparedParameter { return new PreparedParameter { Kind: "int64", Text: "", Integer: value, Boolean: false }; }
-pub fn BoolParameter(value: bool) -> PreparedParameter { return new PreparedParameter { Kind: "bool", Text: "", Integer: 0, Boolean: value }; }
-pub fn NullParameter() -> PreparedParameter { return new PreparedParameter { Kind: "null", Text: "", Integer: 0, Boolean: false }; }
+pub fn TextParameter(value:string) -> PreparedParameter { return new PreparedParameter { Kind:"text", Text:value, Integer:0, Boolean:false, Data:Bytes.New(0), Precision:0, Scale:0 }; }
+pub fn Int64Parameter(value:int64) -> PreparedParameter { return new PreparedParameter { Kind:"int64", Text:"", Integer:value, Boolean:false, Data:Bytes.New(0), Precision:0, Scale:0 }; }
+pub fn BoolParameter(value:bool) -> PreparedParameter { return new PreparedParameter { Kind:"bool", Text:"", Integer:0, Boolean:value, Data:Bytes.New(0), Precision:0, Scale:0 }; }
+pub fn NullParameter() -> PreparedParameter { return new PreparedParameter { Kind:"null", Text:"", Integer:0, Boolean:false, Data:Bytes.New(0), Precision:0, Scale:0 }; }
+// Canonical decimal text, fixed declared scale, no exponent/plus or rounding.
+// DECIMAL(M,M) permits one leading zero before its mandatory fractional part.
+fn ValidDecimal(value:string,precision:int32,scale:int32,unsigned:bool) -> bool {
+    if (precision<1 || precision>65 || scale<0 || scale>38 || scale>precision || value.AsBytes().Len()<1 || value.AsBytes().Len()>67) { return false; }
+    const bytes=value.AsBytes(); var start:int32=0;
+    if (bytes[0]==45) { if (unsigned || bytes.Len()<2) { return false; } start=1; }
+    var p=start;
+    while (p<bytes.Len() && bytes[p]>=48 && bytes[p]<=57) { p+=1; }
+    const integer=p-start;
+    if (integer<1 || (integer>1 && bytes[start]==48)) { return false; }
+    if (integer>precision-scale && !(precision==scale && integer==1 && bytes[start]==48)) { return false; }
+    if (scale==0) { return p==bytes.Len(); }
+    if (p>=bytes.Len() || bytes[p]!=46 || bytes.Len()-p-1!=scale) { return false; }
+    p+=1;
+    while (p<bytes.Len()) { if (bytes[p]<48 || bytes[p]>57) { return false; } p+=1; }
+    return true;
+}
+pub fn DecimalParameter(value:string,precision:int32,scale:int32) -> PreparedParameter {
+    return new PreparedParameter { Kind:"decimal", Text:value, Integer:0, Boolean:false, Data:Bytes.New(0), Precision:precision, Scale:scale };
+}
+pub fn BytesParameter(value:bytes) -> PreparedParameter {
+    if (value.Len()>65536) { return new PreparedParameter { Kind:"invalid_bytes", Text:"", Integer:0, Boolean:false, Data:Bytes.New(0), Precision:0, Scale:0 }; }
+    const owned=value.Slice(0,value.Len());
+    return new PreparedParameter { Kind:"bytes", Text:"", Integer:0, Boolean:false, Data:owned, Precision:0, Scale:0 };
+}
 
 pub class PreparedPayload {
     Ok: bool;
@@ -591,6 +612,13 @@ pub fn BuildPreparedExecute(statementId: int64, parameters: List<PreparedParamet
             var hex = Crypto.HexEncode(parameter.Text);
             types += "fd00";
             values += EncodeLength(hex.Len() / 2) + hex;
+        } else if (parameter.Kind == "decimal") {
+            if (!ValidDecimal(parameter.Text,parameter.Precision,parameter.Scale,false)) { return InvalidPrepared("invalid decimal parameter"); }
+            const hex=Crypto.HexEncode(parameter.Text);
+            types+="f600"; values+=EncodeLength(hex.Len()/2)+hex;
+        } else if (parameter.Kind == "bytes") {
+            if (parameter.Data.Len()>65536) { return InvalidPrepared("binary parameter too large"); }
+            types+="fc00"; values+=EncodeLength(parameter.Data.Len())+Crypto.HexEncode(parameter.Data);
         } else if (parameter.Kind == "int64") {
             types += "0800";
             values += SignedLe(parameter.Integer);
@@ -901,15 +929,23 @@ pub class PreparedColumn {
     Flags:int32;
     Charset:int32;
     Width:int32;
+    ColumnLength:int64; Precision:int32; Scale:int32;
 }
 pub class ParsedPreparedColumn { Ok:bool; Error:string; Column:PreparedColumn; }
 pub class ParsedPreparedRow { Ok:bool; Error:string; Values:List<json>; }
+pub class PreparedValue { Kind:string; Integer:int64; Text:string; Data:bytes; }
+pub class ParsedPreparedTypedRow { Ok:bool; Error:string; Values:List<PreparedValue>; }
+pub class TypedQueryResult { Ok:bool; UnknownOutcome:bool; ServerErrorCode:int32; Error:string; Columns:List<PreparedColumn>; Rows:List<List<PreparedValue>>; }
+fn TypedQueryFailure(error:string,unknown:bool,code:int32) -> TypedQueryResult {
+    return new TypedQueryResult { Ok:false, UnknownOutcome:unknown, ServerErrorCode:code, Error:error, Columns:List.New(), Rows:List.New() };
+}
+fn InvalidTypedRow(error:string) -> ParsedPreparedTypedRow { return new ParsedPreparedTypedRow { Ok:false, Error:error, Values:List.New() }; }
 pub class BoundedQueryResult { Ok:bool; UnknownOutcome:bool; ServerErrorCode:int32; Error:string; Columns:List<PreparedColumn>; Rows:List<List<json>>; }
 fn QueryResultFailure(error:string,unknown:bool,code:int32) -> BoundedQueryResult {
     return new BoundedQueryResult { Ok:false, UnknownOutcome:unknown, ServerErrorCode:code, Error:error, Columns:List.New(), Rows:List.New() };
 }
 fn InvalidColumn(error:string) -> ParsedPreparedColumn {
-    return new ParsedPreparedColumn { Ok:false, Error:error, Column:new PreparedColumn { Name:"", TypeCode:0, Kind:"", Unsigned:false, Flags:0, Charset:0, Width:0 } };
+    return new ParsedPreparedColumn { Ok:false, Error:error, Column:new PreparedColumn { Name:"", TypeCode:0, Kind:"", Unsigned:false, Flags:0, Charset:0, Width:0, ColumnLength:0, Precision:0, Scale:0 } };
 }
 fn InvalidBinaryRow(error:string) -> ParsedPreparedRow { return new ParsedPreparedRow { Ok:false, Error:error, Values:List.New() }; }
 class ByteLength { Ok:bool; Value:int32; Next:int32; }
@@ -928,19 +964,29 @@ fn ReadByteLength(data:bytes,offset:int32,limit:int32) -> ByteLength {
 // Explicit common UTF-8 collation IDs. Do not reinterpret binary or unknown
 // character sets as UTF-8 merely because individual bytes happen to validate.
 fn SupportedTextCharset(charset:int32) -> bool { return charset==33 || charset==45 || charset==46 || charset==83 || charset==192 || charset==224 || charset==255; }
+fn DecimalPrecision(length:int64,scale:int32,unsigned:bool) -> int32 {
+    var precision=length;
+    if (!unsigned) { precision-=1; }
+    if (scale>0) { precision-=1; }
+    if (precision<1 || precision>65 || scale<0 || scale>38 || scale>precision) { return 0; }
+    return precision as int32;
+}
+fn VariableColumn(code:int32) -> bool { return code==15 || code==253 || code==254 || (code>=249 && code<=252); }
 fn ValidPreparedColumnShape(column:PreparedColumn) -> bool {
     const code=column.TypeCode;
-    if (column.Unsigned!=(column.Flags/32%2==1)) { return false; }
+    if (column.Unsigned!=(column.Flags/32%2==1) || column.ColumnLength<0 || column.ColumnLength>4294967295) { return false; }
     if (code==1 || code==2 || code==3 || code==9 || code==8) {
         var expected:int32=4;
         if (code==1) { expected=1; } else if (code==2) { expected=2; } else if (code==8) { expected=8; }
         return column.Kind=="int64" && column.Width==expected;
     }
     if (code==6) { return column.Kind=="null" && column.Width==0; }
-    return (code==15 || code==253 || code==254 || (code>=249 && code<=252)) && column.Kind=="string" && column.Width==0 && SupportedTextCharset(column.Charset) && column.Flags/256%2==0 && column.Flags/2048%2==0;
+    if (code==246) { return column.Kind=="decimal" && column.Width==0 && column.Charset==63 && column.Precision>0 && column.Precision==DecimalPrecision(column.ColumnLength,column.Scale,column.Unsigned); }
+    if (!VariableColumn(code) || column.Width!=0 || column.Flags/256%2!=0 || column.Flags/2048%2!=0) { return false; }
+    return (column.Kind=="string" && SupportedTextCharset(column.Charset)) || (column.Kind=="bytes" && column.Charset==63);
 }
 // ColumnDefinition41: six length-encoded UTF-8 identifiers, fixed 12-byte
-// suffix. Never treat binary/BLOB collation as text, or coerce unsupported types.
+// suffix. Binary/BLOB collation is explicitly raw bytes, never text.
 pub fn DecodePreparedColumn(data:bytes) -> ParsedPreparedColumn {
     if (data.Len()<19 || data.Len()>8192) { return InvalidColumn("invalid_column_metadata_size"); }
     var offset:int32=0; var name="";
@@ -957,56 +1003,88 @@ pub fn DecodePreparedColumn(data:bytes) -> ParsedPreparedColumn {
     if (offset>=data.Len() || data[offset]!=12 || data.Len()-offset!=13) { return InvalidColumn("invalid_column_metadata_layout"); }
     offset+=1;
     const charset=binary.read_le(data,offset,2) as int32;
+    const length=binary.read_le(data,offset+2,4);
     const code=data[offset+6] as int32;
     const flags=binary.read_le(data,offset+7,2) as int32;
     const unsigned=flags/32%2==1;
-    var width:int32=0; var kind="";
+    var width:int32=0; var kind=""; var precision:int32=0; var scale:int32=0;
     if (code==1) { width=1; kind="int64"; }
     else if (code==2) { width=2; kind="int64"; }
     else if (code==3 || code==9) { width=4; kind="int64"; }
     else if (code==8) { width=8; kind="int64"; }
     else if (code==6) { kind="null"; }
-    else if (code==15 || code==253 || code==254 || (code>=249 && code<=252)) {
-        if (!SupportedTextCharset(charset)) { return InvalidColumn("text_charset_unsupported"); }
+    else if (code==246) {
+        scale=data[offset+9] as int32; precision=DecimalPrecision(length,scale,unsigned);
+        if (charset!=63 || precision==0) { return InvalidColumn("invalid_decimal_metadata"); }
+        kind="decimal";
+    } else if (VariableColumn(code)) {
         if (flags/256%2==1 || flags/2048%2==1) { return InvalidColumn("enum_set_column_unsupported"); }
-        kind="string";
+        if (charset==63) { kind="bytes"; }
+        else { if (!SupportedTextCharset(charset)) { return InvalidColumn("text_charset_unsupported"); } kind="string"; }
     } else { return InvalidColumn("column_type_unsupported"); }
-    return new ParsedPreparedColumn { Ok:true, Error:"", Column:new PreparedColumn { Name:name, TypeCode:code, Kind:kind, Unsigned:unsigned, Flags:flags, Charset:charset, Width:width } };
+    return new ParsedPreparedColumn { Ok:true, Error:"", Column:new PreparedColumn { Name:name, TypeCode:code, Kind:kind, Unsigned:unsigned, Flags:flags, Charset:charset, Width:width, ColumnLength:length, Precision:precision, Scale:scale } };
 }
 fn BitMask(bit:int32) -> int32 { var mask:int32=1; for i in 0..bit { mask*=2; } return mask; }
-pub fn DecodePreparedRow(data:bytes,columns:List<PreparedColumn>) -> ParsedPreparedRow {
-    if (columns.Len()<1 || columns.Len()>128 || data.Len()<2 || data.Len()>1048576 || data[0]!=0) { return InvalidBinaryRow("invalid_binary_row"); }
+pub fn DecodePreparedTypedRow(data:bytes,columns:List<PreparedColumn>) -> ParsedPreparedTypedRow {
+    if (columns.Len()<1 || columns.Len()>128 || data.Len()<2 || data.Len()>1048576 || data[0]!=0) { return InvalidTypedRow("invalid_binary_row"); }
     const bitmap=(columns.Len()+9)/8;
-    if (data.Len()<1+bitmap || data[1]%4!=0) { return InvalidBinaryRow("invalid_null_bitmap"); }
+    if (data.Len()<1+bitmap || data[1]%4!=0) { return InvalidTypedRow("invalid_null_bitmap"); }
     // Reserved bits and unused trailing bitmap bits must not masquerade as
     // fields. Null is distinct from a zero-length non-null string.
     for bit in (columns.Len()+2)..(bitmap*8) {
-        if (data[1+bit/8]/BitMask(bit%8)%2==1) { return InvalidBinaryRow("invalid_null_bitmap"); }
+        if (data[1+bit/8]/BitMask(bit%8)%2==1) { return InvalidTypedRow("invalid_null_bitmap"); }
     }
     var offset=1+bitmap;
-    var values:List<json> = List.New();
+    var values:List<PreparedValue> = List.New();
     for i in 0..columns.Len() {
         const column=columns.Get(i);
-        if (!ValidPreparedColumnShape(column)) { return InvalidBinaryRow("invalid_column_shape"); }
+        if (!ValidPreparedColumnShape(column)) { return InvalidTypedRow("invalid_column_shape"); }
         const bit=i+2;
-        if (data[1+bit/8]/BitMask(bit%8)%2==1) { values.Push(Json.Null()); continue; }
+        if (data[1+bit/8]/BitMask(bit%8)%2==1) { values.Push(new PreparedValue { Kind:"null", Integer:0, Text:"", Data:Bytes.New(0) }); continue; }
         if (column.Kind=="int64") {
             const width=column.Width;
-            if (!(width==1 || width==2 || width==4 || width==8) || offset>data.Len()-width) { return InvalidBinaryRow("invalid_integer_column"); }
-            if (column.Unsigned && width==8 && data[offset+7]>=128) { return InvalidBinaryRow("unsigned_int64_overflow"); }
+            if (!(width==1 || width==2 || width==4 || width==8) || offset>data.Len()-width) { return InvalidTypedRow("invalid_integer_column"); }
+            if (column.Unsigned && width==8 && data[offset+7]>=128) { return InvalidTypedRow("unsigned_int64_overflow"); }
             var value:int64=0;
             if (column.Unsigned) { value=binary.read_le(data,offset,width); } else { value=binary.read_signed_le(data,offset,width); }
-            values.Push(Json.FromI64(value)); offset+=width;
-        } else if (column.Kind=="string") {
+            values.Push(new PreparedValue { Kind:"int64", Integer:value, Text:"", Data:Bytes.New(0) }); offset+=width;
+        } else if (column.Kind=="string" || column.Kind=="decimal" || column.Kind=="bytes") {
             const length=ReadByteLength(data,offset,data.Len());
-            if (!length.Ok || length.Value>data.Len()-length.Next) { return InvalidBinaryRow("invalid_text_length"); }
+            if (!length.Ok || length.Value>data.Len()-length.Next) { return InvalidTypedRow("invalid_text_length"); }
             const raw=data.Slice(length.Next,length.Next+length.Value);
-            if (!utf8.valid(raw)) { return InvalidBinaryRow("invalid_text_utf8"); }
-            values.Push(Json.FromString(raw.AsString())); offset=length.Next+length.Value;
-        } else { return InvalidBinaryRow("unsupported_nonnull_column"); }
+            if (column.Kind=="bytes") {
+                if (raw.Len()>column.ColumnLength) { return InvalidTypedRow("binary_column_length"); }
+                values.Push(new PreparedValue { Kind:"bytes", Integer:0, Text:"", Data:raw });
+            } else {
+                if (!utf8.valid(raw)) { return InvalidTypedRow("invalid_text_utf8"); }
+                const text=raw.AsString();
+                if (column.Kind=="decimal" && !ValidDecimal(text,column.Precision,column.Scale,column.Unsigned)) { return InvalidTypedRow("invalid_decimal_value"); }
+                values.Push(new PreparedValue { Kind:column.Kind, Integer:0, Text:text, Data:Bytes.New(0) });
+            }
+            offset=length.Next+length.Value;
+        } else { return InvalidTypedRow("unsupported_nonnull_column"); }
     }
-    if (offset!=data.Len()) { return InvalidBinaryRow("trailing_binary_row_bytes"); }
-    return new ParsedPreparedRow { Ok:true, Error:"", Values:values };
+    if (offset!=data.Len()) { return InvalidTypedRow("trailing_binary_row_bytes"); }
+    return new ParsedPreparedTypedRow { Ok:true, Error:"", Values:values };
+}
+// Compatible JSON lane preserves exact decimal text and exposes binary as
+// lowercase hex, with PreparedColumn.Kind distinguishing both. Prefer typed
+// rows for raw bytes and to avoid hex materialization.
+fn PreparedJsonValues(values:List<PreparedValue>) -> List<json> {
+    var result:List<json> = List.New();
+    for i in 0..values.Len() {
+        const value=values.Get(i);
+        if (value.Kind=="int64") { result.Push(Json.FromI64(value.Integer)); }
+        else if (value.Kind=="null") { result.Push(Json.Null()); }
+        else if (value.Kind=="bytes") { result.Push(Json.FromString(Crypto.HexEncode(value.Data))); }
+        else { result.Push(Json.FromString(value.Text)); }
+    }
+    return result;
+}
+pub fn DecodePreparedRow(data:bytes,columns:List<PreparedColumn>) -> ParsedPreparedRow {
+    const typed=DecodePreparedTypedRow(data,columns);
+    if (!typed.Ok) { return InvalidBinaryRow(typed.Error); }
+    return new ParsedPreparedRow { Ok:true, Error:"", Values:PreparedJsonValues(typed.Values) };
 }
 fn EofStatus(payload:string) -> int64 {
     if (payload.Len()!=10 || !payload.StartsWith("fe")) { return -1; }
@@ -1182,8 +1260,8 @@ pub class BoundedSession {
         if (!self.Send(0,"19"+LeHex(id,4))) { return self.TransportFailure("statement_close_failed",true); }
         return new BoundedDmlResult { Ok:true, UnknownOutcome:false, Affected:decoded.Affected, ServerErrorCode:0, Error:"" };
     }
-    fn QueryAbort(error:string,unknown:bool,code:int32) -> BoundedQueryResult { self.Error=error; self.Close(); return QueryResultFailure(error,unknown,code); }
-    fn QueryTransport(fallback:string,unknown:bool) -> BoundedQueryResult {
+    fn QueryAbort(error:string,unknown:bool,code:int32) -> TypedQueryResult { self.Error=error; self.Close(); return TypedQueryFailure(error,unknown,code); }
+    fn QueryTransport(fallback:string,unknown:bool) -> TypedQueryResult {
         var error=self.Error; if (error=="") { error=fallback; } return self.QueryAbort(error,unknown,0);
     }
     fn ReadColumns(count:int32,sequence:int64) -> ColumnFrames {
@@ -1204,18 +1282,18 @@ pub class BoundedSession {
     }
     // One-shot trusted prepared SELECT, signed/unsigned-in-i64 integers,
     // explicit binary null bitmap and checked UTF-8 text. No partial rows.
-    pub fn QueryPrepared(sql:string,parameters:List<PreparedParameter>,maxColumns:int32,maxRows:int32) -> BoundedQueryResult {
-        if (!self.Connected || (self.State!="idle" && self.State!="transaction")) { return QueryResultFailure("not_connected",false,0); }
-        if (maxColumns<1 || maxColumns>128 || maxRows<1 || maxRows>4096 || sql.AsBytes().Len()>65536 || sql.Contains("\u{0000}") || !sql.ToUpper().StartsWith("SELECT ")) { return QueryResultFailure("invalid_prepared_query_limits",false,0); }
+    pub fn QueryPreparedTyped(sql:string,parameters:List<PreparedParameter>,maxColumns:int32,maxRows:int32) -> TypedQueryResult {
+        if (!self.Connected || (self.State!="idle" && self.State!="transaction")) { return TypedQueryFailure("not_connected",false,0); }
+        if (maxColumns<1 || maxColumns>128 || maxRows<1 || maxRows>4096 || sql.AsBytes().Len()>65536 || sql.Contains("\u{0000}") || !sql.ToUpper().StartsWith("SELECT ")) { return TypedQueryFailure("invalid_prepared_query_limits",false,0); }
         const payload=BuildPreparedExecute(0,parameters);
-        if (!payload.Ok) { return QueryResultFailure(payload.Error,false,0); }
-        if (payload.Hex.Len()/2>1048576) { return QueryResultFailure("request_limit",false,0); }
+        if (!payload.Ok) { return TypedQueryFailure(payload.Error,false,0); }
+        if (payload.Hex.Len()/2>1048576) { return TypedQueryFailure("request_limit",false,0); }
         self.BeginOperation();
         if (!self.Send(0,"16"+Crypto.HexEncode(sql))) { return self.QueryTransport("prepare_send_failed",false); }
         const first=self.Read(1);
         if (!first.Ok) { return self.QueryTransport("prepare_response_failed",false); }
         const prepareCode=BoundedServerCode(first.Body);
-        if (prepareCode!=0) { return QueryResultFailure("prepare_server_error",false,prepareCode); }
+        if (prepareCode!=0) { return TypedQueryFailure("prepare_server_error",false,prepareCode); }
         if (first.Body.Len()!=24 || !first.Body.StartsWith("00")) { return self.QueryAbort("malformed_prepare_ok",false,0); }
         const id=ReadLE(first.Body,2,4);
         const columns=ReadLE(first.Body,10,2);
@@ -1237,7 +1315,7 @@ pub class BoundedSession {
         if ((prepared.Status%2==1)!=(self.State=="transaction")) { return self.QueryAbort("invalid_prepare_status",false,0); }
         if (count!=parameters.Len()) {
             if (!self.Send(0,"19"+LeHex(id,4))) { return self.QueryTransport("statement_close_failed",false); }
-            return QueryResultFailure("prepared_parameter_count_mismatch",false,0);
+            return TypedQueryFailure("prepared_parameter_count_mismatch",false,0);
         }
         if (!self.Within()) { return self.QueryTransport("timeout",false); }
         const encoded="17"+LeHex(id,4)+payload.Hex.Substr(10,payload.Hex.Len()-10);
@@ -1254,10 +1332,10 @@ pub class BoundedSession {
         if ((actual.Status%2==1)!=(self.State=="transaction")) { return self.QueryAbort("invalid_result_metadata_status",true,0); }
         for i in 0..actual.Columns.Len() {
             const before=prepared.Columns.Get(i); const after=actual.Columns.Get(i);
-            if (before.Name!=after.Name || before.TypeCode!=after.TypeCode || before.Unsigned!=after.Unsigned || before.Charset!=after.Charset) { return self.QueryAbort("result_metadata_changed",true,0); }
+            if (before.Name!=after.Name || before.TypeCode!=after.TypeCode || before.Unsigned!=after.Unsigned || before.Charset!=after.Charset || before.ColumnLength!=after.ColumnLength || before.Precision!=after.Precision || before.Scale!=after.Scale) { return self.QueryAbort("result_metadata_changed",true,0); }
         }
         sequence=actual.Next;
-        var rows:List<List<json>> = List.New();
+        var rows:List<List<PreparedValue>> = List.New();
         while (true) {
             const packet=self.Read(sequence); sequence+=1;
             if (!packet.Ok) { return self.QueryTransport("result_packet_failed",true); }
@@ -1269,12 +1347,19 @@ pub class BoundedSession {
                 break;
             }
             if (rows.Len()>=maxRows) { return self.QueryAbort("result_row_limit",true,0); }
-            const row=DecodePreparedRow(Crypto.HexDecodeBytes(packet.Body),actual.Columns);
+            const row=DecodePreparedTypedRow(Crypto.HexDecodeBytes(packet.Body),actual.Columns);
             if (!row.Ok) { return self.QueryAbort(row.Error,true,0); }
             rows.Push(row.Values);
         }
         if (!self.Send(0,"19"+LeHex(id,4))) { return self.QueryTransport("statement_close_failed",true); }
-        return new BoundedQueryResult { Ok:true, UnknownOutcome:false, ServerErrorCode:0, Error:"", Columns:actual.Columns, Rows:rows };
+        return new TypedQueryResult { Ok:true, UnknownOutcome:false, ServerErrorCode:0, Error:"", Columns:actual.Columns, Rows:rows };
+    }
+    pub fn QueryPrepared(sql:string,parameters:List<PreparedParameter>,maxColumns:int32,maxRows:int32) -> BoundedQueryResult {
+        const typed=self.QueryPreparedTyped(sql,parameters,maxColumns,maxRows);
+        if (!typed.Ok) { return QueryResultFailure(typed.Error,typed.UnknownOutcome,typed.ServerErrorCode); }
+        var rows:List<List<json>> = List.New();
+        for i in 0..typed.Rows.Len() { rows.Push(PreparedJsonValues(typed.Rows.Get(i))); }
+        return new BoundedQueryResult { Ok:true, UnknownOutcome:false, ServerErrorCode:0, Error:"", Columns:typed.Columns, Rows:rows };
     }
 
 }

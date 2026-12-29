@@ -24,7 +24,7 @@ fn main() {
     const empty=client.QueryPrepared(query,missing,16,4); Assert(empty.Ok && empty.Rows.Len()==0 && empty.Columns.Len()==9);
     const oversized=client.QueryPrepared("SELECT id FROM select_fixture",List.New(),4,1);
     Assert(!oversized.Ok && oversized.UnknownOutcome && !client.Connected && oversized.Rows.Len()==0); AssertEq(oversized.Error,"result_row_limit");
-    for statement in ["SELECT unsupported FROM select_fixture","SELECT raw FROM select_fixture","SELECT id,u FROM select_fixture"] {
+    for statement in ["SELECT 1.5E0 FROM select_fixture","SELECT CURDATE() FROM select_fixture","SELECT id,u FROM select_fixture"] {
         const retry=mysql.ConnectLocalNative(address,"root",secret,"wang",2000,65536); Assert(retry.Connected);
         const invalid=retry.QueryPrepared(statement,List.New(),1,4);
         Assert(!invalid.Ok && !invalid.UnknownOutcome && !retry.Connected && invalid.Rows.Len()==0);
