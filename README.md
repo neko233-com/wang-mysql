@@ -71,5 +71,12 @@ checks passed for `integration/PreparedDml.wang`. A real isolated cached MariaDB
 negative Int64, BOOL, NULL, exact affected rows, mismatch/error cleanup and
 continued use, rollback, commit, and rollback on close. The standalone fixture
 accepts a caller-owned dynamic loopback port and synthetic test password only;
-**never target an existing database**. No Oracle MySQL, TLS, native real-server
-execution or arbitrary network-exception recovery claim.
+**never target an existing database**. No Oracle MySQL, TLS or arbitrary
+network-exception recovery claim.
+
+2026-12-29: migrated all Wang source declarations from legacy `let` to
+canonical `const`. Current Mac arm64 compiler: strict VM/native 6/6 each;
+PreparedDml passed both VM and standalone native AOT against fresh disposable
+MariaDB 11.8.10 containers (384 MiB, one CPU, dynamic localhost-only port).
+Both containers and owned build scratch removed. No Oracle MySQL or Linux
+native claim.

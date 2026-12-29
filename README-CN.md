@@ -26,3 +26,6 @@ COM_STMT_CLOSE；支持以 INSERT/UPDATE/DELETE/REPLACE 关键字开头的可信
 `Begin()`、`Commit()`、`Rollback()` 发送固定事务 SQL；不会隐式重试或提交。事务型存储（本轮 MariaDB InnoDB）在关闭连接时回滚未提交操作，不会撤销已提交事务或自动提交 DDL。Wang 当前二进制 TCP API 在部分网络异常仍可能 panic，明确的校验错误路径与短写可关闭连接，但任意网络异常不能宣称无 trap。TLS 和现代 MySQL 认证仍未支持。
 
 Wang 1.0.9 macOS arm64：定向 VM/Native 各 6/6；`integration/PreparedDml.wang` 严格所有权检查通过。实际隔离 MariaDB 11 ARM64 验证注入形态 Unicode 文本、负 Int64、BOOL、NULL、影响行数、错误/数目不匹配后的继续使用、显式回滚、提交、关闭连接回滚。fixture 仅允许显式自有随机本地端口与临时测试凭据，禁止指向现有数据库；未验证 Oracle MySQL、TLS、Native 实际服务或任意网络异常恢复。
+
+
+2026-12-29：迁移旧语法 `let` 到 `const`；Mac arm64 严格 VM/native 各 6/6；临时 MariaDB 11.8.10 实例中 PreparedDml 的 VM/原生执行均通过。未验证 Oracle MySQL/TLS。
