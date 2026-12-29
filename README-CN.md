@@ -112,7 +112,7 @@ Mac VM/native 仍通过，严格 ownership。可选 native TLS 实际验收
 
 [tls 子包](tls/README.md) 提供显式 Linux x64 native TLS1.3 认证
 SSLRequest transport，根包保持无 TLS 依赖。使用同一不可变 root/child
-应用 lock 及可信 raw TLS archive，禁止 DNS/降级；不宣称现代 Oracle
+应用 lock 及编译器内置可信 TLS 提供器（显式 CWANG=0，不需外部 TLS/解栈 archive 或 C 工具链），禁止 DNS/降级；不宣称现代 Oracle
 认证、远程及完整生产保证。
 
 同仓库 `af0be60a5d17c67b7bbae1f50db364ef97c73a4f` cold lock 实际
@@ -127,3 +127,5 @@ CA/名称/密码、独立明文拒绝及确认 typed DECIMAL/BLOB/UTF8 事务。
 自动生成 [API 参考](docs/Api.md)：编译器签名及明确范围的双语行为说明。
 
 可选 [本机有界连接池](pool/README-CN.md)，精确重置数据库与 UTF8、单所有者不透明租约，实际 stock CWANG=0 Linux amd64 目标与 ARM64 MariaDB11.8.10 临时实例；无远程 TLS/生产或多线程承诺。
+
+可选 [TLS 子包](tls/README.md) 已通过内置提供器显式 stock CWANG=0 Linux amd64 目标：独立 SHA2 合成协议21/21，真实隔离 MariaDB11.8.10 TLS1.3 十次新会话、错误信任/密码及明文拒绝、独立精确提交行和清理；Git 可用于获取并核对锁定源码，无外部 C 工具链或 TLS archive。无真实 Oracle、TLS 池、多平台或生产宣称。

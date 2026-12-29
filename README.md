@@ -233,4 +233,6 @@ Actual Wang1.0.10 b0f1664c compile strict, new `CachingSha2Tls.test.wang` 2/2 ea
 
 Generated [API reference](docs/Api.md): checked signatures and explicitly scoped bilingual behavior.
 
-Optional [bounded local single-owner pool](pool/README.md) shares the recoverable typed root driver. Actual explicit stock CWANG=0 Linux amd64 target guest with cached MariaDB11.8.10; exact COM_RESET_CONNECTION + original COM_INIT_DB + fixed UTF8 collation, stale/cross-owner/active rollback/unknown close and independent typed SQL. No TLS pool, official TLS stock0 bundled provider pending.
+Optional [bounded local single-owner pool](pool/README.md) shares the recoverable typed root driver. Actual explicit stock CWANG=0 Linux amd64 target guest with cached MariaDB11.8.10; exact COM_RESET_CONNECTION + original COM_INIT_DB + fixed UTF8 collation, stale/cross-owner/active rollback/unknown close and independent typed SQL. No TLS pool adapter; separate `tls` child official bundled stock0 now verified.
+
+The [optional verified TLS child](tls/README.md) now passes official bundled `CWANG=0` Linux amd64 target with no external C toolchain or TLS archive: independent SHA2 synthetic21/21 and separate actual TLS-only cached MariaDB11.8.10 ten sessions, wrong trust/auth/plaintext refusal and independently committed typed row. Exact root/member cold lock unchanged; prior external archive receipts historical. No production, live Oracle, TLS pool or other platform claim.
