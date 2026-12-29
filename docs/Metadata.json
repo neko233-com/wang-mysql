@@ -1,0 +1,71 @@
+{
+  "format": "wang-api-metadata/1",
+  "entries": [
+    {
+      "id": "wang-mysql::class:CachingSha2Response",
+      "en": {
+        "summary": "Sensitive SHA-2 challenge proof result.",
+        "details": "Ok and ResponseHex only; challenge proof must not be logged or exposed. Use only after verified TLS admission."
+      },
+      "zh-CN": {
+        "summary": "敏感 SHA-2 认证证明结果。",
+        "details": "Ok 及 ResponseHex；不得记录或暴露认证证明，仅已验证 TLS 后使用。"
+      }
+    },
+    {
+      "id": "wang-mysql::function:CachingSha2PasswordResponse",
+      "en": {
+        "summary": "Encode caching_sha2_password fast challenge response.",
+        "details": "Exact SHA256 challenge, 20-byte nonce from trusted verified peer; invalid input fails. Not a password hash or plaintext auth fallback."
+      },
+      "zh-CN": {
+        "summary": "编码 caching_sha2_password 快速挑战响应。",
+        "details": "精确 SHA256 挑战，可信已验证对端20字节 nonce；非法失败，不作为密码存储哈希或明文回退。"
+      }
+    },
+    {
+      "id": "wang-mysql::function:ValidCachingSha2Options",
+      "en": {
+        "summary": "Validate bounded modern auth options.",
+        "details": "Valid UTF8, no NUL; user/database 1–256 bytes, password ≤4096 bytes, timeout1–60000ms, reply128–4194304 bytes. No network or authentication proof."
+      },
+      "zh-CN": {
+        "summary": "验证有界现代认证参数。",
+        "details": "有效 UTF8、无 NUL；用户名/数据库1–256字节、密码≤4096、超时1–60000ms、回复128–4194304字节。不发网络、不代表认证成功。"
+      }
+    },
+    {
+      "id": "wang-mysql::class:BoundedSession",
+      "en": {
+        "summary": "Owned bounded wire session.",
+        "details": "Track Connected/State/Error; explicit verified adapter for TLS. Trust only reviewed transport implementation. No arbitrary shared concurrency or automatic replay."
+      },
+      "zh-CN": {
+        "summary": "自有有界协议会话。",
+        "details": "检查 Connected/State/Error；TLS 必须显式已验证适配器。仅信任经审查传输，不共享并发或自动重放。"
+      }
+    },
+    {
+      "id": "wang-mysql::method:BoundedSession.AuthenticateCachingSha2Tls",
+      "en": {
+        "summary": "Authenticate modern SHA-2 only after mandatory TLS upgrade.",
+        "details": "SSLRequest before credential proof; fast/full TLS-only, at most one same-plugin switch, no RSA, native-password fallback or auto retry. Independent synthetic TLS actual; no live Oracle server claim."
+      },
+      "zh-CN": {
+        "summary": "强制 TLS 后执行现代 SHA-2 认证。",
+        "details": "SSLRequest 在凭证证明前；TLS 内快速/完整、最多同插件切换一次，不 RSA/旧插件回退/重试。独立 TLS 模拟验证，不宣称真实 Oracle。"
+      }
+    },
+    {
+      "id": "wang-mysql::method:BoundedSession.AuthenticateNative",
+      "en": {
+        "summary": "Explicit native-password legacy lane.",
+        "details": "Separate legacy challenge; requireTls true requires successful upgrade before auth. Do not select automatically after modern auth refusal. Actual scoped MariaDB independent proof."
+      },
+      "zh-CN": {
+        "summary": "显式旧 native-password 认证。",
+        "details": "独立旧挑战；requireTls=true 需先成功升级。现代认证拒绝后不得自动选择。此前实际 MariaDB 范围证明。"
+      }
+    }
+  ]
+}

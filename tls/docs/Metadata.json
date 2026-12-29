@@ -1,0 +1,82 @@
+{
+  "format": "wang-api-metadata/1",
+  "entries": [
+    {
+      "id": "wang-mysql-tls::function:ConnectTlsCachingSha2",
+      "en": {
+        "summary": "Verified TLS-only caching_sha2_password connection.",
+        "details": "Exact trusted numeric endpoint/name/DER CA TLS1.3, SSLRequest before password proof, fast/full and one same-plugin switch, no insecure fallback/RSA/replay. Native Linux x64 synthetic21/21, no live Oracle claim."
+      },
+      "zh-CN": {
+        "summary": "经验证 TLS 专属 caching_sha2_password 连接。",
+        "details": "精确信任数字端点/名称/DER CA TLS1.3，SSLRequest 先于密码证明；快速/完整及一次同插件切换，无不安全回退/RSA/重放。原生 Linux x64 模拟21/21，不宣称真实 Oracle。"
+      }
+    },
+    {
+      "id": "wang-mysql-tls::function:ConnectTlsNative",
+      "en": {
+        "summary": "Verified explicit legacy native-password TLS connection.",
+        "details": "Trusted endpoint/name/DER TLS1.3 and mandatory SSLRequest, exact owned transport. Actual prior disposable TLS-only MariaDB scoped proof; no modern fallback."
+      },
+      "zh-CN": {
+        "summary": "经验证显式旧 native-password TLS 连接。",
+        "details": "可信端点/名称/DER TLS1.3，强制 SSLRequest 和自有传输。此前独立 TLS-only MariaDB 证据，不作为现代认证回退。"
+      }
+    },
+    {
+      "id": "wang-mysql-tls::class:SecureTransport",
+      "en": {
+        "summary": "Internal trusted raw TLS protocol seam.",
+        "details": "Do not construct directly in ordinary consumers; use verified ConnectTls constructors. No direct secret or transport debug output."
+      },
+      "zh-CN": {
+        "summary": "内部可信原始 TLS 协议接口。",
+        "details": "普通消费者不得直接构造；使用已验证 ConnectTls 构造器，不输出秘密或传输调试信息。"
+      }
+    },
+    {
+      "id": "wang-mysql-tls::method:SecureTransport.Close",
+      "en": {
+        "summary": "Close the owned raw TLS pipe.",
+        "details": "Internal adapter operation; no automatic replay or reconnect."
+      },
+      "zh-CN": {
+        "summary": "关闭自有原始 TLS 管道。",
+        "details": "内部适配器操作，不重放或自动重连。"
+      }
+    },
+    {
+      "id": "wang-mysql-tls::method:SecureTransport.ReadExact",
+      "en": {
+        "summary": "Read an exact bounded encrypted window.",
+        "details": "Internal adapter uses one absolute deadline; failure returns bounded error, no partial application protocol claim."
+      },
+      "zh-CN": {
+        "summary": "精确读取有界加密窗口。",
+        "details": "内部适配器采用单个绝对截止时间；失败返回错误，不宣称部分应用协议成功。"
+      }
+    },
+    {
+      "id": "wang-mysql-tls::method:SecureTransport.UpgradeTls",
+      "en": {
+        "summary": "Perform mandatory verified TLS upgrade.",
+        "details": "Internal handshake after negotiation prelude and before auth; no fallback."
+      },
+      "zh-CN": {
+        "summary": "执行强制已验证 TLS 升级。",
+        "details": "内部握手在协商前导后、认证前，无回退。"
+      }
+    },
+    {
+      "id": "wang-mysql-tls::method:SecureTransport.WriteAll",
+      "en": {
+        "summary": "Write exact bounded transport data.",
+        "details": "Internal adapter uses one deadline; attempted dispatch ambiguity not retried."
+      },
+      "zh-CN": {
+        "summary": "精确写入有界传输数据。",
+        "details": "内部适配器采用单截止时间；派发不确定不重试。"
+      }
+    }
+  ]
+}
