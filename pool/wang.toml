@@ -1,0 +1,8 @@
+[package]
+name = "wang-mysql-pool"
+version = "0.1.0"
+entry = "src/Lib.wang"
+description = "Bounded single-owner local MySQL/MariaDB native-password lease pool"
+
+[dependencies]
+mysql = { git = "https://github.com/neko233-com/wang-mysql", branch = "main" }

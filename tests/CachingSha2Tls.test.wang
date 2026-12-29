@@ -36,6 +36,7 @@ class MockCaching implements mysql.BoundedTransport{
             else if(self.Mode==10){self.Feed(Packet(4,"0103"));}
             else if(self.Mode==11){self.Feed(Packet(3,"ff1504"+Crypto.HexEncode("#28000denied")));}
             else if(self.Mode==13){self.Feed(Packet(3,"010400"));}
+            else if(self.Mode==16){self.Feed(Packet(3,"00000000000000"));}
             else {self.Feed(Packet(3,"00000002000000"));}
             return new mysql.TransportWrite{Ok:true,Error:""};
         }
@@ -55,7 +56,7 @@ fn ExactCachingSha2ChallengeVector(){
 }
 @Test
 fn MandatoryTlsFastFullAndNoAuthReplay(){
-    for mode in 0..16{
+    for mode in 0..17{
         const log:Channel<int> = Channel.Create(10);const session=new mysql.BoundedSession{Transport:new MockCaching{Mode:mode,Input:Crypto.HexDecodeBytes(Packet(0,Greeting(mode))),Offset:0,Secure:false,Phase:0,Log:log},Connected:true,State:"handshake",Error:"",TimeoutMs:1000,Limit:4096,Remaining:4096,DeadlineUs:Time.NowUs()+1000000};
         var password="secret";if(mode==12){password="";}if(mode==15){password="bad\u{0000}secret";}
         const ok=session.AuthenticateCachingSha2Tls("fixture",password,"wang");const accepted=mode==3||mode==4||mode==5||mode==12;

@@ -1,0 +1,6 @@
+@Test
+fn GenerationExhaustionRefusesBeforeConnection(){
+    const slots:List<poolSlot> = List.New();slots.Push(new poolSlot{session:mysql.ClosedBoundedSession(""),leased:false,generation:0,idleSinceUs:0});
+    const engine=new poolState{identity:"test",database:"game",capacity:1,timeoutMs:10,idleMs:10,maxReplyBytes:4096,slots:slots,closed:false,error:"",generation:9223372036854775807};
+    const result=engine.AcquireWithConnector(new localConnector{address:"127.0.0.1:1",user:"user",password:"secret",database:"game"});Assert(!result.Ok);AssertEq(result.Error,"generation_exhausted");AssertEq(engine.Stats().Empty,1);engine.Close();
+}

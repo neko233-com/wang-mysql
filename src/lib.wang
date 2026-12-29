@@ -1248,7 +1248,7 @@ pub class BoundedSession {
         }
         if (!reply.Ok) { self.Close(); return false; }
         const status=BoundedOkStatus(reply.Body);
-        if (status<0 || status%2!=0 || !DecodeOkPacket(reply.Body).Ok) { self.Error="authentication_failed"; self.Close(); return false; }
+        if (status<0 || status%4!=2 || !DecodeOkPacket(reply.Body).Ok) { self.Error="authentication_failed"; self.Close(); return false; }
         self.State="idle"; return true;
     }
     // Mandatory verified upgrade under the trusted adapter contract; no
@@ -1289,7 +1289,7 @@ pub class BoundedSession {
         }
         if(!reply.Ok){self.Close();return false;}
         const status=BoundedOkStatus(reply.Body);
-        if(status<0||status%2!=0||!DecodeOkPacket(reply.Body).Ok){self.Error="authentication_failed";self.Close();return false;}
+        if(status<0||status%4!=2||!DecodeOkPacket(reply.Body).Ok){self.Error="authentication_failed";self.Close();return false;}
         self.State="idle";return true;
     }
     fn Abort(error:string,unknown:bool,code:int32) -> BoundedDmlResult {
@@ -1320,6 +1320,34 @@ pub class BoundedSession {
     pub fn Begin() -> BoundedDmlResult { return self.Control("START TRANSACTION","idle","transaction"); }
     pub fn Commit() -> BoundedDmlResult { return self.Control("COMMIT","transaction","idle"); }
     pub fn Rollback() -> BoundedDmlResult { return self.Control("ROLLBACK","transaction","idle"); }
+    fn ResetStep(payload:string) -> BoundedDmlResult {
+        if (!self.Within()) { return self.TransportFailure("reset_timeout",true); }
+        if (!self.Send(0,payload)) { return self.TransportFailure("reset_send_failed",true); }
+        const reply=self.Read(1);
+        if (!reply.Ok) { return self.TransportFailure("reset_response_failed",true); }
+        const code=BoundedServerCode(reply.Body);
+        if (code!=0) { return self.Abort("reset_server_error",true,code); }
+        // Exact protocol-41 minimal OK: zero affected/insert id, status
+        // AUTOCOMMIT only, zero warnings, no unvalidated optional payload.
+        if (reply.Body!="00000002000000") { return self.Abort("invalid_reset_receipt",true,0); }
+        return new BoundedDmlResult{Ok:true,UnknownOutcome:false,Affected:0,ServerErrorCode:0,Error:""};
+    }
+    // @api Reset only known idle session via exact COM_RESET_CONNECTION, original database and fixed UTF8 collation under one deadline. | 仅复位已知空闲会话，精确重设原始数据库及固定 UTF8 排序规则，共用单期限。
+    pub fn ResetForReuse(database:string) -> BoundedDmlResult {
+        if (!self.Connected || self.State!="idle" || database.Len()<1 || database.AsBytes().Len()>256 || database.Contains("\u{0000}") || !utf8.valid(database.AsBytes())) {
+            return BoundedDmlFailure("invalid_reset_state_or_database",false,0);
+        }
+        self.BeginOperation();
+        if (!self.Within()) { return self.TransportFailure("reset_timeout",false); }
+        // MariaDB reset does not restore selected database. MySQL reset
+        // restores session variables from global values. Reassert exactly
+        // the original schema and protocol handshake collation explicitly.
+        // No generic SQL/reauthentication or fallback.
+        const reset=self.ResetStep("1f");if(!reset.Ok){return reset;}
+        const schema=self.ResetStep("02"+Crypto.HexEncode(database));if(!schema.Ok){return schema;}
+        const charset=self.ResetStep("03"+Crypto.HexEncode("SET NAMES utf8mb4 COLLATE utf8mb4_general_ci"));
+        return charset;
+    }
     fn RejectPrepared(id:int64,reason:string) -> BoundedDmlResult {
         if (!self.Send(0,"19"+LeHex(id,4))) { return self.TransportFailure("statement_close_failed",false); }
         return BoundedDmlFailure(reason,false,0);

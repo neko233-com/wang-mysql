@@ -1,0 +1,10 @@
+---
+name: wang-mysql-pool
+description: Use bounded private MySQL/MariaDB trusted loopback single-owner lease pool with exact reset and stock CWANG0 native proof.
+---
+# Wang MySQL pool
+
+- `pool.NewLocalNativePool(address,user,password,database,identitySeed,capacity,timeoutMs,idleMs,maxReplyBytes)` returns opaque Pool. Trusted numeric loopback/legacy native password only, unique explicit CSPRNG32B hex seed, no raw Session/slot/generation or engine cast. Capacity1–64, no waiting/retry, explicit Close and Release. Checked CSPRNG Result; no seeded UUID fallback.
+- `Acquire`, `IsActive`, `ReadyState`, `ExecutePrepared`, `QueryPreparedTyped`, `BeginTransaction`, `CommitTransaction`, `RollbackTransaction`, `Release`, `Sweep`, `Stats`, `Close`. Trusted bound SQL only; unknown attempted dispatch reconcile externally, never replay. Active/closed/unknown hard-close. Exact idle COM_RESET_CONNECTION, COM_INIT_DB original schema, fixed SET NAMES utf8mb4 collation under one deadline; minimum exact status2/zero affected/insert/warnings each; otherwise discarded. Check Reused/ResetUnknownOutcome, no generic rollback promise.
+- Explicit stock `CWANG=0`; actual in-tree Linux amd64 ELF empty PATH, cached ARM64 MariaDB11.8.10 matching AArch64 Kiri host, private shared loopback, independent typed row and zero residual sessions. VM/WBC admission/reset focused passed; existing auth mock Channel receiver WBC issue tracked separately, no hidden hosted fallback. No TLS or general production claim. Official future TLS stock0 compiler-shipped provider only.
+- Use reviewed exact root+pool same snapshot two-row v3 application lock. `bash RunLocalTests.sh` explicit stock0 VM/WBC and opaque compile checks; `bash RunStockPool.sh local|<exact-pin>` forces stock0, cached disposable DB only, `WANG_GATE_COMPILE_ONLY=1` no service. Never target existing user database.

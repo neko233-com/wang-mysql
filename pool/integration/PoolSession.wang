@@ -1,0 +1,33 @@
+// Synthetic disposable MariaDB; independent SQL sets schema and observes.
+import mysql;
+import pool;
+fn query(p:pool.Pool,l:pool.Lease,sql:string)->mysql.TypedQueryResult{return p.QueryPreparedTyped(l,sql,List.New(),16,4);}
+fn pid(p:pool.Pool,l:pool.Lease)->int64 {const r=query(p,l,"SELECT CAST(CONNECTION_ID() AS SIGNED)");Assert(r.Ok&&r.Rows.Len()==1);return r.Rows.Get(0).Get(0).Integer;}
+fn params(id:string)->List<mysql.PreparedParameter> {
+    const result:List<mysql.PreparedParameter> = List.New();result.Push(mysql.TextParameter(id));result.Push(mysql.Int64Parameter(-9223372036854775807-1));result.Push(mysql.DecimalParameter("12345678901234567890.1234567890",30,10));result.Push(mysql.BytesParameter(Crypto.HexDecodeBytes("00ff80")));result.Push(mysql.TextParameter("initial"));result.Push(mysql.NullParameter());return result;
+}
+fn main(){
+    const args=Os.Args();AssertEq(args.Len(),4);const endpoint="127.0.0.1:3306";const secret=args[0];
+    const invalid=pool.NewLocalNativePool(endpoint,"pool_user",secret+"wrong","wang",args[3],1,2000,0,65536);Assert(!invalid.Acquire().Ok);AssertEq(invalid.Stats().Empty,1);invalid.Close();
+    const p=pool.NewLocalNativePool(endpoint,"pool_user",secret,"wang",args[1],2,2000,60000,65536);const other=pool.NewLocalNativePool(endpoint,"pool_user",secret,"wang",args[2],1,2000,40,65536);
+    Assert(!p.Stats().Closed&&p.Stats().Empty==2);
+    const a=p.Acquire();const b=p.Acquire();Assert(a.Ok&&b.Ok);const pa=pid(p,a);const pb=pid(p,b);Assert(pa>0&&pb>0&&pa!=pb);AssertEq(p.Acquire().Error,"pool_full");
+    const foreign=other.Acquire();Assert(foreign.Ok);Assert(!p.IsActive(foreign)&&!other.IsActive(a));Assert(!p.Release(foreign).Ok&&!other.Release(a).Ok);
+    Assert(other.Release(foreign).Reused);Time.SleepMs(80);AssertEq(other.Sweep(),1);AssertEq(other.Stats().Empty,1);const renewed=other.Acquire();Assert(renewed.Ok&&!other.IsActive(foreign));other.Close();Assert(!other.IsActive(renewed));
+    const dirty=query(p,a,"SELECT CAST(@pool_dirty := 7 AS SIGNED), CAST(LAST_INSERT_ID(77) AS SIGNED)");if(!dirty.Ok){Io.Println(dirty.Error);}Assert(dirty.Ok);AssertEq(dirty.Rows.Get(0).Get(0).Integer,7);AssertEq(dirty.Rows.Get(0).Get(1).Integer,77);
+    const released=p.Release(a);if(!released.Reused){Io.Println(released.Reason);}Assert(released.Ok&&released.Reused&&!released.ResetUnknownOutcome);AssertEq(p.Stats().Idle,1);
+    const a2=p.Acquire();Assert(a2.Ok);Assert(!p.IsActive(a)&&!p.Release(a).Ok);Assert(!query(p,a,"SELECT 1").Ok);AssertEq(pid(p,a2),pa);AssertEq(pid(p,b),pb);
+    const clean=query(p,a2,"SELECT CAST(@pool_dirty IS NULL AS SIGNED), CAST(LAST_INSERT_ID() AS SIGNED), DATABASE(), @@character_set_client, @@character_set_connection, @@character_set_results, @@collation_connection");if(!clean.Ok){Io.Println(clean.Error);}Assert(clean.Ok);const c=clean.Rows.Get(0);AssertEq(c.Get(0).Integer,1);AssertEq(c.Get(1).Integer,0);AssertEq(c.Get(2).Text,"wang");AssertEq(c.Get(3).Text,"utf8mb4");AssertEq(c.Get(4).Text,"utf8mb4");AssertEq(c.Get(5).Text,"utf8mb4");AssertEq(c.Get(6).Text,"utf8mb4_general_ci");
+    Assert(!p.CommitTransaction(a2).Ok&&p.IsActive(a2));Assert(p.BeginTransaction(a2).Ok);
+    Assert(p.ExecutePrepared(a2,"INSERT INTO pool_fixture VALUES(?,?,?,?,?,?)",params("rolled")).Ok);const dropped=p.Release(a2);Assert(dropped.Ok&&!dropped.Reused);AssertEq(dropped.Reason,"discarded");
+    const noRow=query(p,b,"SELECT CAST(COUNT(*) AS SIGNED) FROM pool_fixture");Assert(noRow.Ok&&noRow.Rows.Get(0).Get(0).Integer==0);
+    const a3=p.Acquire();Assert(a3.Ok&&pid(p,a3)!=pa);const pa3=pid(p,a3);
+    const unknown=p.QueryPreparedTyped(a3,"SELECT CAST(1 AS SIGNED) UNION ALL SELECT CAST(2 AS SIGNED)",List.New(),1,1);Assert(!unknown.Ok&&unknown.UnknownOutcome&&unknown.Rows.Len()==0);AssertEq(p.ReadyState(a3),"closed");Assert(!query(p,a3,"SELECT 1").Ok);Assert(p.Release(a3).Ok);
+    const a4=p.Acquire();Assert(a4.Ok&&pid(p,a4)!=pa3);Assert(p.BeginTransaction(a4).Ok);Assert(p.ExecutePrepared(a4,"INSERT INTO pool_fixture VALUES(?,?,?,?,?,?)",params("final")).Ok);Assert(p.CommitTransaction(a4).Ok);
+    const updated=p.ExecutePrepared(a4,"UPDATE pool_fixture SET note=? WHERE id=?",[mysql.TextParameter("英雄茶');--"),mysql.TextParameter("final")]);Assert(updated.Ok);
+    const read=p.QueryPreparedTyped(a4,"SELECT score,price,payload,note,nullable FROM pool_fixture WHERE id=?",[mysql.TextParameter("final")],8,1);if(!read.Ok){Io.Println(read.Error);}Assert(read.Ok);const row=read.Rows.Get(0);AssertEq(row.Get(0).Integer,-9223372036854775807-1);AssertEq(row.Get(1).Text,"12345678901234567890.1234567890");AssertEq(row.Get(2).Kind,"bytes");AssertEq(Crypto.HexEncode(row.Get(2).Data),"00ff80");AssertEq(row.Get(3).Text,"英雄茶');--");AssertEq(row.Get(4).Kind,"null");
+    // Explicit delete of a temporary synthetic data row, not an implicit replay.
+    Assert(p.ExecutePrepared(a4,"INSERT INTO pool_fixture VALUES(?,?,?,?,?,?)",params("delete-me")).Ok);Assert(p.ExecutePrepared(a4,"DELETE FROM pool_fixture WHERE id=?",[mysql.TextParameter("delete-me")]).Ok);
+    Assert(p.Release(a4).Reused);AssertEq(p.Stats().Idle,1);AssertEq(p.Stats().Leased,1);p.Close();Assert(p.Stats().Closed&&p.Stats().Empty==2);Assert(!p.IsActive(b)&&!p.Release(b).Ok);
+    Io.Println("MySQL stock pool exact bounded reset/CRUD/rollback/unknown/stale PASS");
+}

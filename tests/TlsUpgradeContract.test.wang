@@ -24,24 +24,26 @@ class MockTransport implements mysql.BoundedTransport {
         }
         self.Log.Send(3);
         if (!self.Secure || !hex.Substr(6,2).StartsWith("02") || !hex.Contains(Crypto.HexEncode("fixture_user"))) { return new mysql.TransportWrite { Ok:false, Error:"unexpected_auth_before_trust" }; }
-        self.Input=Crypto.HexDecodeBytes(Packet(3,"00000002000000")); self.Offset=0;
+        var response="00000002000000";if(self.Mode==3){response="00000000000000";}
+        self.Input=Crypto.HexDecodeBytes(Packet(3,response)); self.Offset=0;
         return new mysql.TransportWrite { Ok:true, Error:"" };
     }
     fn UpgradeTls(deadline:int64) -> mysql.TransportWrite {
         self.Log.Send(2);
-        if (!self.SentSsl || self.Mode!=2) { return new mysql.TransportWrite { Ok:false, Error:"synthetic_tls_rejected" }; }
+        if (!self.SentSsl || self.Mode!=2&&self.Mode!=3) { return new mysql.TransportWrite { Ok:false, Error:"synthetic_tls_rejected" }; }
         self.Secure=true; return new mysql.TransportWrite { Ok:true, Error:"" };
     }
     fn Close() { self.Log.Send(4); }
 }
 @Test
 fn RequiredSslRequestBeforeAnyAuthenticationAndNoDowngrade() {
-    for mode in [0,1,2] {
+    for mode in [0,1,2,3] {
         const log:Channel<int> = Channel.Create(8);
         const session=new mysql.BoundedSession { Transport:new MockTransport { Mode:mode, Input:Crypto.HexDecodeBytes(Packet(0,Greeting(mode!=0))), Offset:0, SentSsl:false, Secure:false, Log:log }, Connected:true, State:"handshake", Error:"", TimeoutMs:1000, Limit:4096, Remaining:4096, DeadlineUs:Time.NowUs()+1000000 };
         const ok=session.AuthenticateNative("fixture_user","synthetic_secret","fixture_db",true);
         if (mode==0) { Assert(!ok && !session.Connected); AssertEq(session.Error,"tls_not_offered"); AssertEq(log.Receive(),4); }
         else if (mode==1) { Assert(!ok && !session.Connected); AssertEq(session.Error,"synthetic_tls_rejected"); AssertEq(log.Receive(),1); AssertEq(log.Receive(),2); AssertEq(log.Receive(),4); }
+        else if(mode==3){Assert(!ok&&!session.Connected);AssertEq(session.Error,"authentication_failed");AssertEq(log.Receive(),1);AssertEq(log.Receive(),2);AssertEq(log.Receive(),3);AssertEq(log.Receive(),4);}
         else { Assert(ok && session.Connected && session.State=="idle"); AssertEq(log.Receive(),1); AssertEq(log.Receive(),2); AssertEq(log.Receive(),3); session.Close(); AssertEq(log.Receive(),4); }
         AssertEq(log.Len(),0);
     }
