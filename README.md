@@ -207,3 +207,12 @@ DECIMAL/raw/typed SELECT fixtures both rerun Mac VM/native after interface
 refactor, strict package/consumers; compiler SHA-256
 `03887cea65437659de5353711e527cf0f9e20fe32ae8a10c558485a8681774da`.
 No existing database touched; optional native TLS adapter gate is separate.
+
+### Optional verified native TLS child
+
+The same repository's [tls package](tls/README.md) provides explicit
+`wang-mysql-tls.ConnectTlsNative` for a native Linux x64 TLS1.3 verified
+SSLRequest transport. Root remains portable plaintext and does not import TLS.
+Use same-snapshot root/child installed application lock and trusted raw TLS
+archive. No DNS, downgrade, remote Oracle modern authentication or general
+production guarantee. See the child for exact scoped proof.

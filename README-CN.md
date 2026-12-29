@@ -107,3 +107,10 @@ CLIENT_SSL，先发送固定 32 字节 SSLRequest（seq=1），只有适配器�
 改造后相邻真实隔离 MariaDB11.8.10 DECIMAL/raw/SELECT 两 fixture
 Mac VM/native 仍通过，严格 ownership。可选 native TLS 实际验收
 单独进行；未接触用户数据库。
+
+### 可选 native TLS 同仓库子包
+
+[tls 子包](tls/README.md) 提供显式 Linux x64 native TLS1.3 认证
+SSLRequest transport，根包保持无 TLS 依赖。使用同一不可变 root/child
+应用 lock 及可信 raw TLS archive，禁止 DNS/降级；不宣称现代 Oracle
+认证、远程及完整生产保证。

@@ -1,0 +1,29 @@
+// Synthetic disposable TLS-required MariaDB, no live user service.
+import mysql;
+import mysql_tls;
+fn main() {
+    const args=Os.Args(); AssertEq(args.Len(),4);
+    const endpoint=args[0]; const secret=args[1]; const ca=Sys.FsReadByteBuf(args[2]); const badCa=Sys.FsReadByteBuf(args[3]);
+    const invalid=mysql_tls.ConnectTlsNative("localhost:3306","localhost",ca,"fixture",secret,"wang",1000,65536); Assert(!invalid.Connected); AssertEq(invalid.Error,"invalid_tls_connect_options");
+    const wildcard=mysql_tls.ConnectTlsNative(endpoint,"*.invalid",ca,"fixture",secret,"wang",1000,65536); Assert(!wildcard.Connected);
+    const wrongCa=mysql_tls.ConnectTlsNative(endpoint,"localhost",badCa,"fixture",secret,"wang",2000,65536); Assert(!wrongCa.Connected);
+    const wrongName=mysql_tls.ConnectTlsNative(endpoint,"wrong.example.test",ca,"fixture",secret,"wang",2000,65536); Assert(!wrongName.Connected);
+    const badPassword=mysql_tls.ConnectTlsNative(endpoint,"localhost",ca,"fixture",secret+"wrong","wang",2000,65536); Assert(!badPassword.Connected); AssertEq(badPassword.Error,"authentication_failed");
+    for i in 0..10 {
+        const session=mysql_tls.ConnectTlsNative(endpoint,"localhost",ca,"fixture",secret,"wang",2000,65536);
+        if (!session.Connected) { Io.Println(session.Error); }
+        Assert(session.Connected && session.State=="idle");
+        const protocol=session.QueryPrepared("SELECT VARIABLE_VALUE FROM information_schema.SESSION_STATUS WHERE VARIABLE_NAME='SSL_VERSION'",List.New(),4,1);
+        if (!protocol.Ok) { Io.Println(protocol.Error); }
+        Assert(protocol.Ok && protocol.Rows.Len()==1); AssertEq(Json.AsString(protocol.Rows.Get(0).Get(0)),"TLSv1.3");
+        if (i==0) {
+            Assert(session.Begin().Ok);
+            var params:List<mysql.PreparedParameter> = List.New(); params.Push(mysql.Int64Parameter(1)); params.Push(mysql.DecimalParameter("123.40",5,2)); params.Push(mysql.BytesParameter(Crypto.HexDecodeBytes("00ff78"))); params.Push(mysql.TextParameter("英雄茶"));
+            const written=session.ExecPrepared("INSERT INTO secure_fixture VALUES (?,?,?,?)",params); Assert(written.Ok && written.Affected==1); Assert(session.Commit().Ok);
+            const row=session.QueryPreparedTyped("SELECT price,payload,name FROM secure_fixture WHERE id=?",[mysql.Int64Parameter(1)],4,1);
+            Assert(row.Ok); AssertEq(row.Rows.Get(0).Get(0).Text,"123.40"); AssertEq(Crypto.HexEncode(row.Rows.Get(0).Get(1).Data),"00ff78"); AssertEq(row.Rows.Get(0).Get(2).Text,"英雄茶");
+        }
+        session.Close(); session.Close(); Assert(!session.Connected);
+    }
+    Io.Println("MariaDB actual TLSv1.3 SSLRequest native password, typed transaction, wrong CA/name/password and 10 fresh connections passed");
+}

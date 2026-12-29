@@ -1,0 +1,172 @@
+// Optional native TLS1.3 database transport. Root mysql owns packet and query
+// state; this adapter owns only upgraded TCP/TLS exact byte windows.
+import mysql;
+const Window:int32=16384;
+class SecureTransport implements mysql.BoundedTransport {
+    Socket:int64; Config:int64; Session:int64; Name:string; Verified:bool;
+    Input:bytes; Output:bytes; Poll:bytes; Start:int32; End:int32; Deadline:int64; Error:string;
+    fn Within() -> bool {
+        if (Time.NowUs()<self.Deadline) { return true; }
+        self.Error="timeout"; return false;
+    }
+    fn Wait(interest:int32) -> bool {
+        self.Poll[8]=interest;
+        while (self.Within()) {
+            const remaining=self.Deadline-Time.NowUs(); if (remaining<=0) { break; }
+            const ready=Net.TcpPoll(self.Poll,0,1,Math.Imin(1000,(remaining+999)/1000) as int32);
+            if (ready<0) { self.Error="poll_failed"; return false; }
+            if (ready>0) {
+                if (interest==2 && self.Poll[12]>=4 && self.Poll[12]%4<2) { self.Error="connection_closed"; return false; }
+                return self.Within();
+            }
+        }
+        self.Error="timeout"; return false;
+    }
+    fn SendCipher(data:bytes,offset:int32,length:int32) -> bool {
+        var used:int32=0;
+        while (used<length && self.Within()) {
+            const n=Net.TryTcpSendWindow(self.Socket,data,offset+used,length-used);
+            if (n==-1) { if (!self.Wait(2)) { break; } continue; }
+            if (n<=0) { self.Error="send_failed"; break; }
+            used+=n;
+        }
+        return used==length;
+    }
+    fn Flush() -> bool {
+        while (self.Within()) {
+            const n=Net.TlsDrain(self.Session,self.Output,0,Window as int64);
+            if (n==-1) { return true; }
+            if (n<=0) { self.Error="tls_drain_failed"; return false; }
+            if (!self.SendCipher(self.Output,0,n)) { return false; }
+        }
+        return false;
+    }
+    fn Feed() -> bool {
+        while (self.Within()) {
+            if (self.Start<self.End) {
+                const consumed=Net.TlsFeed(self.Session,self.Input,self.Start as int64,(self.End-self.Start) as int64);
+                if (consumed<=0) { self.Error="tls_peer_rejected_or_invalid_record"; return false; }
+                self.Start+=consumed; return true;
+            }
+            const n=Net.TryTcpRecvInto(self.Socket,self.Input,0,Window);
+            if (n==-1) { if (!self.Wait(1)) { return false; } continue; }
+            if (n<0) { self.Error="receive_failed"; return false; }
+            if (n==0) {
+                if (Net.TlsTransportEof(self.Session)==1) { self.Error="connection_closed"; }
+                else { self.Error="tls_truncated_transport"; }
+                return false;
+            }
+            self.Start=0; self.End=n;
+        }
+        return false;
+    }
+    fn UpgradeTls(deadline:int64) -> mysql.TransportWrite {
+        self.Deadline=deadline;
+        if (self.Socket<=0 || self.Session>0 || self.Config<=0 || !self.Within()) { return new mysql.TransportWrite { Ok:false, Error:"invalid_tls_upgrade_state" }; }
+        self.Session=Net.TlsOpenClient(self.Config,self.Name);
+        if (self.Session<=0) { self.Error="invalid_tls_session"; return new mysql.TransportWrite { Ok:false, Error:self.Error }; }
+        while (self.Within()) {
+            if (!self.Flush()) { break; }
+            const status=Net.TlsStatus(self.Session);
+            if (status<0 || status%32>=16) { self.Error="tls_handshake_failed"; break; }
+            if (status%4>=2) { self.Verified=true; return new mysql.TransportWrite { Ok:true, Error:"" }; }
+            if (!self.Feed()) { break; }
+        }
+        var reason=self.Error; if (reason=="") { reason="tls_handshake_failed"; }
+        return new mysql.TransportWrite { Ok:false, Error:reason };
+    }
+    fn ReadExact(count:int32,deadline:int64) -> mysql.TransportRead {
+        self.Deadline=deadline;
+        if (count<0 || count>1048576 || self.Socket<=0 || (self.Session>0 && !self.Verified)) { return new mysql.TransportRead { Ok:false, Error:"invalid_transport_state", Data:Bytes.New(0) }; }
+        const data=Bytes.New(count); var offset:int32=0;
+        while (offset<count && self.Within()) {
+            if (!self.Verified) {
+                // Only the initial greeting; exact reads cannot over-read
+                // ciphertext that starts after the SSLRequest.
+                const n=Net.TryTcpRecvInto(self.Socket,data,offset,count-offset);
+                if (n==-1) { if (!self.Wait(1)) { break; } continue; }
+                if (n<=0) { self.Error="connection_closed"; break; }
+                offset+=n; continue;
+            }
+            if (!self.Flush()) { break; }
+            const n=Net.TlsRead(self.Session,data,offset as int64,Math.Imin(Window,count-offset));
+            if (n>0) { offset+=n; continue; }
+            if (n==0) { self.Error="connection_closed"; break; }
+            if (n==-2) { self.Error="tls_read_failed"; break; }
+            if (!self.Feed()) { break; }
+        }
+        if (offset!=count) {
+            var reason=self.Error; if (reason=="") { reason="truncated_transport"; }
+            return new mysql.TransportRead { Ok:false, Error:reason, Data:Bytes.New(0) };
+        }
+        return new mysql.TransportRead { Ok:true, Error:"", Data:data };
+    }
+    fn WriteAll(data:bytes,deadline:int64) -> mysql.TransportWrite {
+        self.Deadline=deadline;
+        if (self.Socket<=0 || (self.Session>0 && !self.Verified)) { return new mysql.TransportWrite { Ok:false, Error:"invalid_transport_state" }; }
+        if (!self.Verified) {
+            // Root sends just the SSLRequest before verified upgrade.
+            if (data.Len()!=36 || data[0]!=32 || data[1]!=0 || data[2]!=0 || data[3]!=1) { return new mysql.TransportWrite { Ok:false, Error:"plaintext_mysql_write_rejected" }; }
+            if (self.SendCipher(data,0,data.Len())) { return new mysql.TransportWrite { Ok:true, Error:"" }; }
+            return new mysql.TransportWrite { Ok:false, Error:self.Error };
+        }
+        var offset:int32=0;
+        while (offset<data.Len() && self.Within()) {
+            if (!self.Flush()) { break; }
+            const n=Net.TlsWrite(self.Session,data,offset as int64,Math.Imin(Window,data.Len()-offset));
+            if (n<=0) { self.Error="tls_write_failed"; break; }
+            offset+=n;
+        }
+        if (offset==data.Len() && self.Flush()) { return new mysql.TransportWrite { Ok:true, Error:"" }; }
+        var reason=self.Error; if (reason=="") { reason="tls_write_failed"; }
+        return new mysql.TransportWrite { Ok:false, Error:reason };
+    }
+    fn Close() {
+        if (self.Session>0) {
+            if (self.Verified && self.Error=="" && Time.NowUs()<self.Deadline && Net.TlsCloseNotify(self.Session)==1) { self.Flush(); }
+            Net.TlsCloseSession(self.Session); self.Session=-1;
+        }
+        if (self.Socket>0) { Net.Close(self.Socket); self.Socket=-1; }
+        if (self.Config>0) { Net.TlsCloseConfig(self.Config); self.Config=-1; }
+        self.Verified=false;
+    }
+}
+fn NumericEndpoint(address:string) -> bool {
+    const split=address.Split(":"); if (split.Len()!=2) { return false; }
+    const ip=split[0].Split("."); if (ip.Len()!=4) { return false; }
+    for i in 0..4 {
+        const item=ip[i]; if (item.Len()<1 || item.Len()>3) { return false; }
+        for j in 0..item.Len() { if (item.Substr(j,1)<"0" || item.Substr(j,1)>"9") { return false; } }
+        const value=ParseI32(item); if (value<0 || value>255 || ToString(value)!=item) { return false; }
+    }
+    const port=split[1]; if (port.Len()<1 || port.Len()>5) { return false; }
+    for i in 0..port.Len() { if (port.Substr(i,1)<"0" || port.Substr(i,1)>"9") { return false; } }
+    const value=ParseI32(port); return value>=1 && value<=65535 && ToString(value)==port;
+}
+fn ValidName(name:string) -> bool {
+    if (name.Len()<1 || name.Len()>253) { return false; }
+    const bytes=name.AsBytes();
+    for i in 0..bytes.Len() {
+        const b=bytes[i];
+        if (!((b>=48 && b<=57) || (b>=65 && b<=90) || (b>=97 && b<=122) || b==45 || b==46)) { return false; }
+    }
+    return true;
+}
+// Caller explicitly authorizes the exact numeric endpoint and separately
+// trusted DNS/IP certificate name and private DER CA. No DNS/downgrade/replay.
+pub fn ConnectTlsNative(address:string,trustedName:string,caDer:bytes,user:string,password:string,database:string,timeoutMs:int32,maxReplyBytes:int32) -> mysql.BoundedSession {
+    if (!mysql.ValidBoundedOptions(user,password,database,timeoutMs,maxReplyBytes) || caDer.Len()<1 || caDer.Len()>16384 || !NumericEndpoint(address) || !ValidName(trustedName)) { return mysql.ClosedBoundedSession("invalid_tls_connect_options"); }
+    const deadline=Time.NowUs()+(timeoutMs as int64)*1000;
+    const config=Net.TlsRawClientConfig(caDer);
+    if (config<=0) { return mysql.ClosedBoundedSession("invalid_tls_trust"); }
+    const remaining=deadline-Time.NowUs();
+    if (remaining<=0) { Net.TlsCloseConfig(config); return mysql.ClosedBoundedSession("timeout"); }
+    const socket=Net.TryTcpOpen(address,((remaining+999)/1000) as int32);
+    if (socket<=0) { Net.TlsCloseConfig(config); return mysql.ClosedBoundedSession("connect_failed"); }
+    var poll=Bytes.New(16); var handle=socket;
+    for i in 0..8 { poll[i]=(handle%256) as int32; handle/=256; }
+    Net.TcpSetNonblocking(socket,true);
+    const session=new mysql.BoundedSession { Transport:new SecureTransport { Socket:socket, Config:config, Session:-1, Name:trustedName, Verified:false, Input:Bytes.New(Window), Output:Bytes.New(Window), Poll:poll, Start:0, End:0, Deadline:deadline, Error:"" }, Connected:true, State:"handshake", Error:"", TimeoutMs:timeoutMs, Limit:maxReplyBytes, Remaining:maxReplyBytes, DeadlineUs:deadline };
+    session.AuthenticateNative(user,password,database,true);
+    return session;
+}

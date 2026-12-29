@@ -1,0 +1,9 @@
+---
+name: wang-mysql-tls
+description: Use explicit verified TLS1.3 native Linux x64 MySQL/MariaDB SSLRequest with the bounded root prepared DML/SELECT transport.
+---
+
+- Package `wang-mysql-tls` entry `src/Lib.wang`, parent `mysql` same repository snapshot. Install using a `git_package` subdir `tls`, explicit reviewed reachable commit and v3 application lock for both rows, no self-referential child lock. Root source seam is 524e6747a36e1c392fc0066e123ed58b98345938; raw native core 96b4a7a72eac930919a0bb7f5cccf26020bec40a or later. Read README and signatures.
+- `ConnectTlsNative(address,trustedName,caDer,user,password,database,timeoutMs,maxReplyBytes)` requires explicit canonical numeric IPv4:port and independently trusted DNS/IPv4 SAN name, one DER CA, TLS1.3 with exact no ALPN. No DNS, trust bypass, downgrade, password before verified upgrade, modern Oracle auth or remote production guarantee.
+- Returned `mysql.BoundedSession` retains root transaction/typed prepared APIs and deadline/packet caps. Check Connected/Error, known vs UnknownOutcome; never replay uncertain SQL. Explicit Close on every owned path. Do not print credentials, auth responses, keys or SQL/values.
+- Only opt-in linked `x86_64-unknown-linux-musl` native target, matching trusted static archive. No VM/WBC/Mac/Windows TLS. Use `scripts/RunNativeGate.sh <exact reviewed public source commit>` for isolated private-network MariaDB11 TLS-required gate, cached images only and exact owned cleanup.
