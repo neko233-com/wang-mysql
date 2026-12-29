@@ -91,3 +91,19 @@ DECIMAL(M,M)、scale=0，BLOB 非 UTF-8/NUL、BINARY 补零、
 VM/native 也通过。新增 2 纯测试及相邻 5 定向 VM/native，严格 ownership。
 `integration/RunPreparedTypes.sh` 只清理自有临时容器和构建；无现有用户
 数据库、远程 Oracle MySQL、TLS 或跨平台生产保证。
+
+## 可选安全适配器的 owned transport seam
+
+根协议引擎持有独立 `BoundedTransport`（精确读写/截止时间/关闭）。
+`ConnectLocalNative` 仍为本地明文 checked socket，不引入 TLS。
+可信适配器入口 `AuthenticateNative(...,requireTls=true)` 要求服务端
+CLIENT_SSL，先发送固定 32 字节 SSLRequest（seq=1），只有适配器完成
+认证 TLS upgrade 才计算/发送 auth response（seq=2）；无 TLS
+能力/upgrade 失败/不支持认证插件则关闭，不降级。适配器必须真正
+校验 CA/hostname 并遵守 owner/截止时间；不能用于不可信伪造适配器。
+根协议 seam 本身不是已加密连接证明。
+
+3 个 SSLRequest mock 模式严格 VM/native 核验顺序与失败不发送凭据。
+改造后相邻真实隔离 MariaDB11.8.10 DECIMAL/raw/SELECT 两 fixture
+Mac VM/native 仍通过，严格 ownership。可选 native TLS 实际验收
+单独进行；未接触用户数据库。

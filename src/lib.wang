@@ -875,9 +875,58 @@ pub class BoundedDmlResult {
 fn BoundedDmlFailure(message:string,uncertain:bool,serverCode:int32) -> BoundedDmlResult {
     return new BoundedDmlResult { Ok:false, UnknownOutcome:uncertain, Affected:0, ServerErrorCode:serverCode, Error:message };
 }
-class BoundedRead { Ok:bool; Data:bytes; }
-class NativeGreeting { Ok:bool; Nonce:string; }
-fn RejectGreeting() -> NativeGreeting { return new NativeGreeting { Ok:false, Nonce:"" }; }
+// Transport extension seam: one owned transport per bounded session. The root
+// library contains no native TLS imports. A trusted adapter implements the
+// exact byte-window/deadline contract and authenticated upgrade.
+pub class TransportRead { Ok:bool; Data:bytes; Error:string; }
+pub class TransportWrite { Ok:bool; Error:string; }
+pub interface BoundedTransport {
+    fn ReadExact(count:int32,deadline:int64) -> TransportRead;
+    fn WriteAll(data:bytes,deadline:int64) -> TransportWrite;
+    fn UpgradeTls(deadline:int64) -> TransportWrite;
+    fn Close();
+}
+class PlainTransport implements BoundedTransport {
+    Socket:int64; Poll:bytes;
+    fn Wait(interest:int32,deadline:int64) -> bool {
+        self.Poll[8]=interest;
+        while (Time.NowUs()<deadline) {
+            const remaining=deadline-Time.NowUs(); if (remaining<=0) { break; }
+            const ready=Net.TcpPoll(self.Poll,0,1,Math.Imin(1000,(remaining+999)/1000) as int32);
+            if (ready<0) { return false; }
+            if (ready>0) {
+                const mask=self.Poll[12];
+                if (mask>=4 && mask%(interest*2)<interest) { return false; }
+                return Time.NowUs()<deadline;
+            }
+        }
+        return false;
+    }
+    fn ReadExact(count:int32,deadline:int64) -> TransportRead {
+        var data=Bytes.New(count); var offset:int32=0;
+        while (offset<count && Time.NowUs()<deadline) {
+            const got=Net.TryTcpRecvInto(self.Socket,data,offset,count-offset);
+            if (got==-1) { if (!self.Wait(1,deadline)) { break; } continue; }
+            if (got<=0) { break; } offset+=got;
+        }
+        var error=""; if (offset!=count) { error="connection_closed"; if (Time.NowUs()>=deadline) { error="timeout"; } }
+        return new TransportRead { Ok:offset==count, Data:data, Error:error };
+    }
+    fn WriteAll(data:bytes,deadline:int64) -> TransportWrite {
+        var offset:int32=0;
+        while (offset<data.Len() && Time.NowUs()<deadline) {
+            const sent=Net.TryTcpSendWindow(self.Socket,data,offset,data.Len()-offset);
+            if (sent==-1) { if (!self.Wait(2,deadline)) { break; } continue; }
+            if (sent<=0) { break; } offset+=sent;
+        }
+        var error=""; if (offset!=data.Len()) { error="send_failed"; if (Time.NowUs()>=deadline) { error="timeout"; } }
+        return new TransportWrite { Ok:offset==data.Len(), Error:error };
+    }
+    fn UpgradeTls(deadline:int64) -> TransportWrite { return new TransportWrite { Ok:false, Error:"tls_upgrade_unavailable" }; }
+    fn Close() { if (self.Socket>0) { Net.Close(self.Socket); self.Socket=-1; } }
+}
+class NativeGreeting { Ok:bool; Nonce:string; TlsOffered:bool; }
+fn RejectGreeting() -> NativeGreeting { return new NativeGreeting { Ok:false, Nonce:"", TlsOffered:false }; }
 fn ParseNativeGreeting(payload:string) -> NativeGreeting {
     if (payload.Len()<2 || payload.Len()>8192) { return RejectGreeting(); }
     const data=Crypto.HexDecodeBytes(payload);
@@ -894,7 +943,7 @@ fn ParseNativeGreeting(payload:string) -> NativeGreeting {
     var pluginEnd=pos+44;
     while (pluginEnd<data.Len() && data[pluginEnd]!=0 && pluginEnd<pos+76) { pluginEnd+=1; }
     if (pluginEnd>=data.Len() || data[pluginEnd]!=0 || Crypto.HexEncode(data.Slice(pos+44,pluginEnd))!=Crypto.HexEncode("mysql_native_password")) { return RejectGreeting(); }
-    return new NativeGreeting { Ok:true, Nonce:Crypto.HexEncode(data.Slice(pos+4,pos+12))+Crypto.HexEncode(data.Slice(pos+31,pos+43)) };
+    return new NativeGreeting { Ok:true, Nonce:Crypto.HexEncode(data.Slice(pos+4,pos+12))+Crypto.HexEncode(data.Slice(pos+31,pos+43)), TlsOffered:caps/2048%2==1 };
 }
 fn NativeSwitchNonce(payload:string) -> string {
     if (payload.Len()<2 || payload.Len()>128 || !payload.StartsWith("fe")) { return ""; }
@@ -1096,7 +1145,7 @@ class ColumnFrames { Ok:bool; Error:string; Columns:List<PreparedColumn>; Next:i
 fn InvalidColumnFrames(error:string) -> ColumnFrames { return new ColumnFrames { Ok:false, Error:error, Columns:List.New(), Next:0, Status:-1 }; }
 
 pub class BoundedSession {
-    Socket:int64;
+    Transport:BoundedTransport;
     Connected:bool;
     State:string;
     Error:string;
@@ -1104,7 +1153,6 @@ pub class BoundedSession {
     Limit:int32;
     Remaining:int32;
     DeadlineUs:int64;
-    Poll:bytes;
     fn Within() -> bool {
         if (Time.NowUs()<self.DeadlineUs) { return true; }
         self.Error="timeout"; return false;
@@ -1113,31 +1161,11 @@ pub class BoundedSession {
         self.DeadlineUs=Time.NowUs()+(self.TimeoutMs as int64)*1000;
         self.Remaining=self.Limit; self.Error="";
     }
-    fn Wait(interest:int32) -> bool {
-        self.Poll[8]=interest;
-        while (self.Within()) {
-            const remaining=self.DeadlineUs-Time.NowUs();
-            if (remaining<=0) { break; }
-            const ready=Net.TcpPoll(self.Poll,0,1,Math.Imin(1000,(remaining+999)/1000) as int32);
-            if (ready<0) { self.Error="poll_failed"; return false; }
-            if (ready>0) {
-                const mask=self.Poll[12];
-                if (mask>=4 && mask%(interest*2)<interest) { self.Error="connection_closed"; return false; }
-                return self.Within();
-            }
-        }
-        self.Error="timeout"; return false;
-    }
-    fn ReadExact(count:int32) -> BoundedRead {
-        var data=Bytes.New(count);
-        var offset:int32=0;
-        while (offset<count && self.Within()) {
-            const got=Net.TryTcpRecvInto(self.Socket,data,offset,count-offset);
-            if (got==-1) { if (!self.Wait(1)) { break; } continue; }
-            if (got<=0) { self.Error="connection_closed"; break; }
-            offset+=got;
-        }
-        return new BoundedRead { Ok:offset==count, Data:data };
+    fn ReadExact(count:int32) -> TransportRead {
+        const result=self.Transport.ReadExact(count,self.DeadlineUs);
+        if (!result.Ok) { self.Error=result.Error; return result; }
+        if (result.Data.Len()!=count) { self.Error="invalid_transport_read"; return new TransportRead { Ok:false, Data:Bytes.New(0), Error:self.Error }; }
+        return result;
     }
     fn Read(sequence:int64) -> PreparedPacket {
         if (self.Remaining<5) { self.Error="response_limit"; return new PreparedPacket { Ok:false, Body:"" }; }
@@ -1154,18 +1182,58 @@ pub class BoundedSession {
     fn Send(sequence:int64,payload:string) -> bool {
         if (payload.Len()%2!=0 || payload.Len()/2>1048576) { self.Error="request_limit"; return false; }
         const wire=Crypto.HexDecodeBytes(Packet(sequence%256,payload));
-        var offset:int32=0;
-        while (offset<wire.Len() && self.Within()) {
-            const sent=Net.TryTcpSendWindow(self.Socket,wire,offset,wire.Len()-offset);
-            if (sent==-1) { if (!self.Wait(2)) { break; } continue; }
-            if (sent<=0) { self.Error="send_failed"; break; }
-            offset+=sent;
-        }
-        return offset==wire.Len();
+        const result=self.Transport.WriteAll(wire,self.DeadlineUs);
+        if (!result.Ok) { self.Error=result.Error; }
+        return result.Ok;
     }
     pub fn Close() {
-        if (self.Connected) { Net.Close(self.Socket); self.Connected=false; }
+        if (self.Connected) { self.Transport.Close(); self.Connected=false; }
         self.State="closed";
+    }
+    // A trusted adapter creates this one-owner session in handshake state.
+    // No auth response is constructed or sent until the required upgrade
+    // succeeds. Mandatory CLIENT_SSL; no plaintext fallback.
+    pub fn AuthenticateNative(user:string,password:string,database:string,requireTls:bool) -> bool {
+        if (!self.Connected || self.State!="handshake" || !ValidBoundedOptions(user,password,database,self.TimeoutMs,self.Limit)) {
+            self.Error="invalid_connect_limits"; self.Close(); return false;
+        }
+        if (!self.Within() || self.DeadlineUs>Time.NowUs()+(self.TimeoutMs as int64)*1000) { self.Error="invalid_handshake_deadline"; self.Close(); return false; }
+        self.Remaining=self.Limit;
+        const hs=self.Read(0);
+        if (!hs.Ok) { self.Close(); return false; }
+        const greeting=ParseNativeGreeting(hs.Body);
+        if (!greeting.Ok) { self.Error="unsupported_or_invalid_native_password_greeting"; self.Close(); return false; }
+        var reserved=""; for i in 0..23 { reserved+="00"; }
+        // Exact protocol 4.1 capabilities, no compression or multi-results.
+        var capabilities="0da20800"; if (requireTls) { capabilities="0daa0800"; }
+        const prefix=capabilities+LeHex(1048576,4)+"2d"+reserved;
+        var sequence:int64=1;
+        if (requireTls) {
+            if (!greeting.TlsOffered) { self.Error="tls_not_offered"; self.Close(); return false; }
+            if (!self.Send(sequence,prefix)) { self.Close(); return false; }
+            sequence+=1;
+            const upgraded=self.Transport.UpgradeTls(self.DeadlineUs);
+            if (!upgraded.Ok) { self.Error=upgraded.Error; self.Close(); return false; }
+        }
+        // Credentials appear only inside the verified upgraded channel when
+        // requireTls is true. No retry/downgrade to another authentication plugin.
+        const auth=NativePasswordResponse(password,greeting.Nonce);
+        const response=prefix+Crypto.HexEncode(user)+"00"+HexByte(auth.Len()/2)+auth+Crypto.HexEncode(database)+"00"+Crypto.HexEncode("mysql_native_password")+"00";
+        if (!self.Send(sequence,response)) { self.Close(); return false; }
+        sequence+=1;
+        var reply=self.Read(sequence);
+        if (!reply.Ok) { self.Close(); return false; }
+        if (reply.Body.StartsWith("fe")) {
+            const nonce=NativeSwitchNonce(reply.Body);
+            if (nonce=="") { self.Error="unsupported_auth_switch"; self.Close(); return false; }
+            sequence+=1;
+            if (!self.Send(sequence,NativePasswordResponse(password,nonce))) { self.Close(); return false; }
+            sequence+=1; reply=self.Read(sequence);
+        }
+        if (!reply.Ok) { self.Close(); return false; }
+        const status=BoundedOkStatus(reply.Body);
+        if (status<0 || status%2!=0 || !DecodeOkPacket(reply.Body).Ok) { self.Error="authentication_failed"; self.Close(); return false; }
+        self.State="idle"; return true;
     }
     fn Abort(error:string,unknown:bool,code:int32) -> BoundedDmlResult {
         self.Error=error; self.Close(); return BoundedDmlFailure(error,unknown,code);
@@ -1363,47 +1431,30 @@ pub class BoundedSession {
     }
 
 }
-fn FailedBoundedSession(error:string) -> BoundedSession {
-    return new BoundedSession { Socket:-1, Connected:false, State:"closed", Error:error, TimeoutMs:0, Limit:0, Remaining:0, DeadlineUs:0, Poll:Bytes.New(0) };
+pub fn ClosedBoundedSession(error:string) -> BoundedSession {
+    return new BoundedSession { Transport:new PlainTransport { Socket:-1, Poll:Bytes.New(0) }, Connected:false, State:"closed", Error:error, TimeoutMs:0, Limit:0, Remaining:0, DeadlineUs:0 };
 }
-// Explicit trusted local-only mysql_native_password (weak challenge auth,
-// not TLS/server identity). No DNS, no fallback or automatic plugin downgrade.
+pub fn ValidBoundedOptions(user:string,password:string,database:string,timeoutMs:int32,maxReplyBytes:int32) -> bool {
+    return timeoutMs>=1 && timeoutMs<=60000 && maxReplyBytes>=128 && maxReplyBytes<=4194304 &&
+        user.Len()>=1 && user.AsBytes().Len()<=256 && !user.Contains("\u{0000}") &&
+        database.Len()>=1 && database.AsBytes().Len()<=256 && !database.Contains("\u{0000}") && password.AsBytes().Len()<=4096;
+}
+// Explicit trusted local-only mysql_native_password (weak challenge auth).
 pub fn ConnectLocalNative(address:string,user:string,password:string,database:string,timeoutMs:int32,maxReplyBytes:int32) -> BoundedSession {
-    if (timeoutMs<1 || timeoutMs>60000 || maxReplyBytes<128 || maxReplyBytes>4194304 || user.Len()<1 || user.AsBytes().Len()>256 || user.Contains("\u{0000}") || database.Len()<1 || database.AsBytes().Len()>256 || database.Contains("\u{0000}") || password.AsBytes().Len()>4096) { return FailedBoundedSession("invalid_connect_limits"); }
-    if (!address.StartsWith("127.0.0.1:")) { return FailedBoundedSession("local_endpoint_required"); }
+    if (!ValidBoundedOptions(user,password,database,timeoutMs,maxReplyBytes)) { return ClosedBoundedSession("invalid_connect_limits"); }
+    if (!address.StartsWith("127.0.0.1:")) { return ClosedBoundedSession("local_endpoint_required"); }
     const port=address.Substr(10,address.Len()-10);
-    if (port.Len()<1 || port.Len()>5) { return FailedBoundedSession("local_endpoint_required"); }
-    for i in 0..port.Len() { if (port.Substr(i,1)<"0" || port.Substr(i,1)>"9") { return FailedBoundedSession("local_endpoint_required"); } }
+    if (port.Len()<1 || port.Len()>5) { return ClosedBoundedSession("local_endpoint_required"); }
+    for i in 0..port.Len() { if (port.Substr(i,1)<"0" || port.Substr(i,1)>"9") { return ClosedBoundedSession("local_endpoint_required"); } }
     const number=ParseI32(port);
-    if (number<1 || number>65535 || ToString(number)!=port) { return FailedBoundedSession("local_endpoint_required"); }
+    if (number<1 || number>65535 || ToString(number)!=port) { return ClosedBoundedSession("local_endpoint_required"); }
     const deadline=Time.NowUs()+(timeoutMs as int64)*1000;
     const socket=Net.TryTcpOpen(address,timeoutMs);
-    if (socket<=0) { return FailedBoundedSession("connect_failed"); }
+    if (socket<=0) { return ClosedBoundedSession("connect_failed"); }
     var poll=Bytes.New(16); var handle=socket;
     for i in 0..8 { poll[i]=(handle%256) as int32; handle/=256; }
     Net.TcpSetNonblocking(socket,true);
-    var session=new BoundedSession { Socket:socket, Connected:true, State:"handshake", Error:"", TimeoutMs:timeoutMs, Limit:maxReplyBytes, Remaining:maxReplyBytes, DeadlineUs:deadline, Poll:poll };
-    const hs=session.Read(0);
-    if (!hs.Ok) { session.Close(); return session; }
-    const greeting=ParseNativeGreeting(hs.Body);
-    if (!greeting.Ok) { session.Error="unsupported_or_invalid_native_password_greeting"; session.Close(); return session; }
-    const auth=NativePasswordResponse(password,greeting.Nonce);
-    var reserved=""; for i in 0..23 { reserved+="00"; }
-    // Explicit conservative capabilities: no MULTI_RESULTS, no TLS, no
-    // compression, no deprecated EOF, no other auth mechanism.
-    const response="0da20800"+LeHex(1048576,4)+"2d"+reserved+Crypto.HexEncode(user)+"00"+HexByte(auth.Len()/2)+auth+Crypto.HexEncode(database)+"00"+Crypto.HexEncode("mysql_native_password")+"00";
-    if (!session.Send(1,response)) { session.Close(); return session; }
-    var reply=session.Read(2);
-    if (!reply.Ok) { session.Close(); return session; }
-    if (reply.Body.StartsWith("fe")) {
-        const nonce=NativeSwitchNonce(reply.Body);
-        if (nonce=="") { session.Error="unsupported_auth_switch"; session.Close(); return session; }
-        if (!session.Send(3,NativePasswordResponse(password,nonce))) { session.Close(); return session; }
-        reply=session.Read(4);
-    }
-    if (!reply.Ok) { session.Close(); return session; }
-    const status=BoundedOkStatus(reply.Body);
-    if (status<0 || status%2!=0 || !DecodeOkPacket(reply.Body).Ok) { session.Error="authentication_failed"; session.Close(); return session; }
-    session.State="idle";
+    var session=new BoundedSession { Transport:new PlainTransport { Socket:socket, Poll:poll }, Connected:true, State:"handshake", Error:"", TimeoutMs:timeoutMs, Limit:maxReplyBytes, Remaining:maxReplyBytes, DeadlineUs:deadline };
+    session.AuthenticateNative(user,password,database,false);
     return session;
 }

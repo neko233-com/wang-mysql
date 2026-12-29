@@ -183,3 +183,27 @@ SHA-256 `0f590264dd981e5ed89134564013dd07202814c3530a22d99e8da4943820d84b`.
 MariaDB container and removes that exact container and build scratch.
 No existing database, TLS, remote Oracle MySQL or cross-platform production
 acceptance claim.
+
+## Owned transport seam for optional secure adapter
+
+The root bounded protocol engine owns a `BoundedTransport` interface for
+exact read/write/deadline and close. Plain `ConnectLocalNative` still uses
+the checked nonblocking socket path and does not import native TLS.
+`AuthenticateNative(..., requireTls=true)` is a trusted transport-adapter
+entry, not a public claim of encryption on its own. It requires CLIENT_SSL
+in the server protocol-10 greeting, sends only the fixed 32-byte SSLRequest
+(packet sequence 1) before calling the adapter's authenticated TLS upgrade,
+and constructs/sends the user/auth response only **after** upgrade success
+(sequence 2). No SSL capability, upgrade error or unsupported auth plugin
+closes; no plaintext fallback. The adapter must implement verified CA/name
+TLS and retain ownership, deadlines and exact byte reads. The root transport
+seam must not be used with untrusted/misrepresenting adapters.
+
+Strict VM/native SSLRequest mock (three modes) proves exact request and
+credential ordering, absent TLS capability and failed upgrade no dispatch,
+successful mock sequence. This is protocol-order evidence, **not** actual
+encrypted server connection. Actual previous MariaDB11.8.10 disposable local
+DECIMAL/raw/typed SELECT fixtures both rerun Mac VM/native after interface
+refactor, strict package/consumers; compiler SHA-256
+`03887cea65437659de5353711e527cf0f9e20fe32ae8a10c558485a8681774da`.
+No existing database touched; optional native TLS adapter gate is separate.
