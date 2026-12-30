@@ -1,16 +1,16 @@
-import "../src/lib.wang" as mysql;
+import "../src/Lib.wang" as Mysql;
 
 @Test
 fn escapes_values_and_identifiers() {
-    AssertEq(mysql.QuoteString("O'Reilly"), "'O''Reilly'");
-    AssertEq(mysql.QuoteIdentifier("game.player"), "`game`.`player`");
-    AssertEq(mysql.QuoteIdentifier("*"), "*");
-    AssertEq(mysql.QuoteIdentifier("select"), "`select`");
+    AssertEq(Mysql.QuoteString("O'Reilly"), "'O''Reilly'");
+    AssertEq(Mysql.QuoteIdentifier("game.player"), "`game`.`player`");
+    AssertEq(Mysql.QuoteIdentifier("*"), "*");
+    AssertEq(Mysql.QuoteIdentifier("select"), "`select`");
 }
 
 @Test
 fn select_builder_is_deterministic() {
-    const query = mysql.Select("game.player", ["id", "name"]);
+    const query = Mysql.Select("game.player", ["id", "name"]);
     query.Where("level >= 10");
     query.OrderBy("id", "DESC");
     query.Limit(20);
@@ -19,47 +19,47 @@ fn select_builder_is_deterministic() {
 
 @Test
 fn insert_update_delete_builders() {
-    AssertEq(mysql.InsertInto("game.player", ["id", "name"], ["1", "Neko"]), "INSERT INTO `game`.`player` (`id`, `name`) VALUES ('1', 'Neko')");
-    AssertEq(mysql.Update("game.player").Set("name", "Mika").Where("id = 1").Build(), "UPDATE `game`.`player` SET `name` = 'Mika' WHERE (id = 1)");
-    AssertEq(mysql.DeleteFrom("game.player").Where("id = 1").Build(), "DELETE FROM `game`.`player` WHERE (id = 1)");
+    AssertEq(Mysql.InsertInto("game.player", ["id", "name"], ["1", "Neko"]), "INSERT INTO `game`.`player` (`id`, `name`) VALUES ('1', 'Neko')");
+    AssertEq(Mysql.Update("game.player").Set("name", "Mika").Where("id = 1").Build(), "UPDATE `game`.`player` SET `name` = 'Mika' WHERE (id = 1)");
+    AssertEq(Mysql.DeleteFrom("game.player").Where("id = 1").Build(), "DELETE FROM `game`.`player` WHERE (id = 1)");
 }
 
 @Test
 fn native_password_scramble_matches_reference_vector() {
-    AssertEq(mysql.NativePasswordResponse("secret", "0102030405060708090a0b0c0d0e0f1011121314"), "b32bb3a583e1340c0a1108d58b1be49781ad8c2f");
-    AssertEq(mysql.NativePasswordResponse("", "0102030405060708090a0b0c0d0e0f1011121314"), "");
+    AssertEq(Mysql.NativePasswordResponse("secret", "0102030405060708090a0b0c0d0e0f1011121314"), "b32bb3a583e1340c0a1108d58b1be49781ad8c2f");
+    AssertEq(Mysql.NativePasswordResponse("", "0102030405060708090a0b0c0d0e0f1011121314"), "");
 }
 
 @Test
 fn DecodeLengthEncodedAffectedRows() {
-    AssertEq(mysql.DecodeOkPacket("00fa0002000000").Affected, 250);
-    AssertEq(mysql.DecodeOkPacket("00fc2c010002000000").Affected, 300);
-    AssertEq(mysql.DecodeOkPacket("00fd7011010002000000").Affected, 70000);
-    AssertEq(mysql.DecodeOkPacket("00feffffffffffffff7f0002000000").Affected, 9223372036854775807);
-    Assert(!mysql.DecodeOkPacket("00fe00000000000000800002000000").Ok);
-    Assert(!mysql.DecodeOkPacket("00fc01").Ok);
-    Assert(!mysql.DecodeOkPacket("00fb0002000000").Ok);
-    Assert(!mysql.DecodeOkPacket("00ff0002000000").Ok);
-    Assert(!mysql.DecodeOkPacket("00xx0002000000").Ok);
-    Assert(!mysql.DecodeOkPacket("00fa00").Ok);
-    Assert(!mysql.DecodeOkPacket("ff0000").Ok);
+    AssertEq(Mysql.DecodeOkPacket("00fa0002000000").Affected, 250);
+    AssertEq(Mysql.DecodeOkPacket("00fc2c010002000000").Affected, 300);
+    AssertEq(Mysql.DecodeOkPacket("00fd7011010002000000").Affected, 70000);
+    AssertEq(Mysql.DecodeOkPacket("00feffffffffffffff7f0002000000").Affected, 9223372036854775807);
+    Assert(!Mysql.DecodeOkPacket("00fe00000000000000800002000000").Ok);
+    Assert(!Mysql.DecodeOkPacket("00fc01").Ok);
+    Assert(!Mysql.DecodeOkPacket("00fb0002000000").Ok);
+    Assert(!Mysql.DecodeOkPacket("00ff0002000000").Ok);
+    Assert(!Mysql.DecodeOkPacket("00xx0002000000").Ok);
+    Assert(!Mysql.DecodeOkPacket("00fa00").Ok);
+    Assert(!Mysql.DecodeOkPacket("ff0000").Ok);
 }
 
 @Test
 fn PreparedParameterPayloadsUseBinaryBinding() {
-    var parameters: List<mysql.PreparedParameter> = List.New();
-    parameters.Push(mysql.TextParameter("a'\\茶"));
-    parameters.Push(mysql.Int64Parameter(-1));
-    parameters.Push(mysql.NullParameter());
-    parameters.Push(mysql.BoolParameter(true));
-    var result = mysql.BuildPreparedExecute(42, parameters);
+    var parameters: List<Mysql.PreparedParameter> = List.New();
+    parameters.Push(Mysql.TextParameter("a'\\茶"));
+    parameters.Push(Mysql.Int64Parameter(-1));
+    parameters.Push(Mysql.NullParameter());
+    parameters.Push(Mysql.BoolParameter(true));
+    var result = Mysql.BuildPreparedExecute(42, parameters);
     Assert(result.Ok);
     AssertEq(result.Hex, "172a00000000010000000401fd000800060001000661275ce88cb6ffffffffffffffff01");
-    var none: List<mysql.PreparedParameter> = List.New();
-    AssertEq(mysql.BuildPreparedExecute(1, none).Hex, "17010000000001000000");
-    Assert(!mysql.BuildPreparedExecute(-1, none).Ok);
-    var nine: List<mysql.PreparedParameter> = List.New();
+    var none: List<Mysql.PreparedParameter> = List.New();
+    AssertEq(Mysql.BuildPreparedExecute(1, none).Hex, "17010000000001000000");
+    Assert(!Mysql.BuildPreparedExecute(-1, none).Ok);
+    var nine: List<Mysql.PreparedParameter> = List.New();
     var index: int32 = 0;
-    while (index < 9) { if (index == 8) { nine.Push(mysql.NullParameter()); } else { nine.Push(mysql.BoolParameter(false)); } index += 1; }
-    Assert(mysql.BuildPreparedExecute(1, nine).Hex.StartsWith("17010000000001000000000101"));
+    while (index < 9) { if (index == 8) { nine.Push(Mysql.NullParameter()); } else { nine.Push(Mysql.BoolParameter(false)); } index += 1; }
+    Assert(Mysql.BuildPreparedExecute(1, nine).Hex.StartsWith("17010000000001000000000101"));
 }

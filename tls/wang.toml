@@ -5,4 +5,4 @@ entry = "src/Lib.wang"
 description = "Optional verified native Linux x64 TLS1.3 MySQL/MariaDB SSLRequest transport"
 
 [dependencies]
-mysql = { git = "https://github.com/neko233-com/wang-mysql", branch = "main" }
+Mysql = { git = "https://github.com/neko233-com/wang-mysql", branch = "main" }

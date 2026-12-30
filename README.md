@@ -16,10 +16,10 @@ Legacy root text client unsupported/unverified: TLS, `caching_sha2_password`, ge
 ## Use
 
 ```wang
-import mysql;
+import Mysql;
 
 fn main() {
-    var query = mysql.Select("game.player", ["id", "name"]);
+    var query = Mysql.Select("game.player", ["id", "name"]);
     query.Where("level >= 10");
     query.OrderBy("id", "DESC");
     query.Limit(20);
@@ -50,9 +50,9 @@ Long-data streaming, generated IDs, server-side cursors and cached statements
 are outside this scope.
 
 ```wang
-var parameters: List<mysql.PreparedParameter> = List.New();
-parameters.Push(mysql.Int64Parameter(7));
-parameters.Push(mysql.TextParameter("O'Brien"));
+var parameters: List<Mysql.PreparedParameter> = List.New();
+parameters.Push(Mysql.Int64Parameter(7));
+parameters.Push(Mysql.TextParameter("O'Brien"));
 var result = client.ExecPrepared("INSERT INTO players(id, name) VALUES (?, ?)", parameters);
 if (!result.Ok) { Io.Println(result.Error); }
 ```
@@ -114,8 +114,8 @@ failure after attempted execute reports true (including result decoding failure)
 No remote/TLS or general SQL authorization claim; trusted templates only.
 
 ```wang
-var parameters: List<mysql.PreparedParameter> = List.New();
-parameters.Push(mysql.Int64Parameter(7));
+var parameters: List<Mysql.PreparedParameter> = List.New();
+parameters.Push(Mysql.Int64Parameter(7));
 const result = client.QueryPrepared("SELECT name FROM players WHERE id=?", parameters, 8, 1);
 if (result.Ok && result.Rows.Len() == 1) {
     Io.Println(Json.AsString(result.Rows.Get(0).Get(0)));
@@ -236,3 +236,7 @@ Generated [API reference](docs/Api.md): checked signatures and explicitly scoped
 Optional [bounded local single-owner pool](pool/README.md) shares the recoverable typed root driver. Actual explicit stock CWANG=0 Linux amd64 target guest with cached MariaDB11.8.10; exact COM_RESET_CONNECTION + original COM_INIT_DB + fixed UTF8 collation, stale/cross-owner/active rollback/unknown close and independent typed SQL. No TLS pool adapter; separate `tls` child official bundled stock0 now verified.
 
 The [optional verified TLS child](tls/README.md) now passes official bundled `CWANG=0` Linux amd64 target with no external C toolchain or TLS archive: independent SHA2 synthetic21/21 and separate actual TLS-only cached MariaDB11.8.10 ten sessions, wrong trust/auth/plaintext refusal and independently committed typed row. Exact root/member cold lock unchanged; prior external archive receipts historical. No production, live Oracle, TLS pool or other platform claim.
+
+## Canonical source / 规范源码
+
+Mac strict retirement compiler19f2689062bb CWANG=0: root ownership clean, 18/18 local synthetic VM actual, optional same-source child graphs ownership clean and pool 2/2 local admission/no replay; 145 compiler API entries regenerated. Use Mysql, MysqlPool, MysqlTls canonical dependency keys and exact root entry `src/Lib.wang`. Historical native/live DB receipts retain their exact source/lock; no new live DB or native claim.

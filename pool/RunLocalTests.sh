@@ -3,8 +3,8 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/..";compiler="${WANG_GATE_COMPILER:-wang}";scratch=$(mktemp -d /tmp/wang-mysql-pool-tests.XXXXXX);trap 'rm -rf -- "$scratch"' EXIT HUP INT TERM
-cp src/lib.wang "$scratch/Mysql.wang";sed 's/^import mysql;/import "Mysql.wang" as mysql;/' pool/src/Lib.wang > "$scratch/Pool.wang"
-sed -e 's/^import mysql;/import "Mysql.wang" as mysql;/' -e 's@"../src/Lib.wang"@"Pool.wang"@' pool/tests/Pool.test.wang > "$scratch/Pool.test.wang"
+cp src/Lib.wang "$scratch/Mysql.wang";sed 's/^import Mysql;/import "Mysql.wang" as Mysql;/' pool/src/Lib.wang > "$scratch/Pool.wang"
+sed -e 's/^import Mysql;/import "Mysql.wang" as Mysql;/' -e 's@"../src/Lib.wang"@"Pool.wang"@' pool/tests/Pool.test.wang > "$scratch/Pool.test.wang"
 cat "$scratch/Pool.wang" pool/tests/InternalGeneration.append.txt > "$scratch/Internal.test.wang"
 CWANG=0 "$compiler" check "$scratch/Pool.test.wang" --ownership
 for f in Pool Internal;do CWANG=0 "$compiler" test "$scratch/$f.test.wang" --strict -j 1;CWANG=0 "$compiler" test "$scratch/$f.test.wang" --strict --wbc -j 1;done

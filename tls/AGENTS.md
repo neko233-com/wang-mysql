@@ -12,3 +12,5 @@ Read `.agents/skills/wang-mysql-tls/SKILL.md` before editing. This is an optiona
 <!-- /wang-cwang-policy:v2 -->
 
 Current verified bundled-provider gate: explicit `CWANG=0` native Linux amd64 musl; Git-only clean PATH permitted for locked source custody. No external TLS/unwind archive or C toolchain. SHA2 synthetic and disposable TLS-only MariaDB actual receipts are linked in README/SKILL; no live Oracle/TLS pool/wider platform claim.
+
+- Use canonical PascalCase code-visible aliases Mysql, MysqlPool, MysqlTls and exact entry file paths; preserve Git origin/subdir/commit identity. No retired aliases.

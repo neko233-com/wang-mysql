@@ -5,4 +5,4 @@ entry = "src/Lib.wang"
 description = "Bounded single-owner local MySQL/MariaDB native-password lease pool"
 
 [dependencies]
-mysql = { git = "https://github.com/neko233-com/wang-mysql", branch = "main" }
+Mysql = { git = "https://github.com/neko233-com/wang-mysql", branch = "main" }

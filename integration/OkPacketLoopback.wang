@@ -1,8 +1,8 @@
-import "../src/lib.wang" as mysql;
+import "../src/Lib.wang" as Mysql;
 
 fn main() {
     var args = Os.Args();
-    var client = mysql.Connect("127.0.0.1", ParseI64(args.Get(0)), "fixture", "", "fixture");
+    var client = Mysql.Connect("127.0.0.1", ParseI64(args.Get(0)), "fixture", "", "fixture");
     var changed = client.Exec("UPDATE fixture SET value=1");
     Assert(changed.Ok);
     AssertEq(changed.Affected, 70000);

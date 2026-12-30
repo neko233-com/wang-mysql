@@ -1,4 +1,4 @@
-import "../src/lib.wang" as mysql;
+import "../src/Lib.wang" as Mysql;
 
 fn HexByte(v:int32) -> string { const data=Bytes.New(1); data[0]=v; return Crypto.HexEncode(data); }
 fn Wire(seq:int32,payload:string) -> string {
@@ -60,7 +60,7 @@ fn NativePasswordAdmissionRejectsEarlyCloseAndUnknownPlugin() {
     for mode in [0,1] {
         const addr:Channel<string> = Channel.Create(1); const done:Channel<int> = Channel.Create(1);
         wang func MockPeer(addr,done,mode);
-        const client=mysql.ConnectLocalNative(addr.Receive(),"fixture","synthetic","fixture",1000,4096);
+        const client=Mysql.ConnectLocalNative(addr.Receive(),"fixture","synthetic","fixture",1000,4096);
         Assert(!client.Connected); AssertEq(client.State,"closed");
         if (mode==1) { AssertEq(client.Error,"unsupported_or_invalid_native_password_greeting"); }
         AssertEq(done.Receive(),1);
@@ -71,7 +71,7 @@ fn CommitAndExecuteUnknownAfterDispatchButPrepareFailureKnown() {
     for mode in [2,3,4,5,6,7,8] {
         const addr:Channel<string> = Channel.Create(1); const done:Channel<int> = Channel.Create(1);
         wang func MockPeer(addr,done,mode);
-        const client=mysql.ConnectLocalNative(addr.Receive(),"fixture","synthetic","fixture",200,4096);
+        const client=Mysql.ConnectLocalNative(addr.Receive(),"fixture","synthetic","fixture",200,4096);
         Assert(client.Connected);
         if (mode<5 || mode==8) {
             Assert(client.Begin().Ok); const result=client.Commit();
@@ -129,7 +129,7 @@ fn PreparedSelectBoundedRowsMetadataAndNoPartialResult() {
     for mode in [0,1,2,3,4,5,6] {
         const addr:Channel<string> = Channel.Create(1); const done:Channel<int> = Channel.Create(1);
         wang func SelectPeer(addr,done,mode);
-        const client=mysql.ConnectLocalNative(addr.Receive(),"fixture","synthetic","fixture",1000,4096); Assert(client.Connected);
+        const client=Mysql.ConnectLocalNative(addr.Receive(),"fixture","synthetic","fixture",1000,4096); Assert(client.Connected);
         var rowLimit:int32=1; if (mode==0) { rowLimit=2; }
         const result=client.QueryPrepared("SELECT 1",List.New(),4,rowLimit);
         if (mode==6) { Assert(result.Ok && !result.UnknownOutcome); AssertEq(result.Columns.Len(),1); AssertEq(Json.AsI64(result.Rows.Get(0).Get(0)),127); client.Close(); }

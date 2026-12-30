@@ -1,4 +1,4 @@
-import "../src/lib.wang" as mysql;
+import "../src/Lib.wang" as Mysql;
 fn HexByte(value:int32) -> string { const data=Bytes.New(1); data[0]=value; return Crypto.HexEncode(data); }
 fn Packet(seq:int32,payload:string) -> string {
     const n=payload.Len()/2; return HexByte(n%256)+HexByte(n/256%256)+HexByte(n/65536)+HexByte(seq)+payload;
@@ -8,30 +8,30 @@ fn Greeting(offered:bool) -> string {
     var reserved=""; for i in 0..10 { reserved+="00"; }
     return "0a"+Crypto.HexEncode("11.8.10-MariaDB")+"00"+"01000000"+"0102030405060708"+"00"+caps+"2d"+"0200"+"0800"+"15"+reserved+"090a0b0c0d0e0f1011121314"+"00"+Crypto.HexEncode("mysql_native_password")+"00";
 }
-class MockTransport implements mysql.BoundedTransport {
+class MockTransport implements Mysql.BoundedTransport {
     Mode:int32; Input:bytes; Offset:int32; SentSsl:bool; Secure:bool; Log:Channel<int>;
-    fn ReadExact(count:int32,deadline:int64) -> mysql.TransportRead {
-        if (self.Offset+count>self.Input.Len()) { return new mysql.TransportRead { Ok:false, Error:"unexpected_read", Data:Bytes.New(0) }; }
+    fn ReadExact(count:int32,deadline:int64) -> Mysql.TransportRead {
+        if (self.Offset+count>self.Input.Len()) { return new Mysql.TransportRead { Ok:false, Error:"unexpected_read", Data:Bytes.New(0) }; }
         const data=self.Input.Slice(self.Offset,self.Offset+count); self.Offset+=count;
-        return new mysql.TransportRead { Ok:true, Error:"", Data:data };
+        return new Mysql.TransportRead { Ok:true, Error:"", Data:data };
     }
-    fn WriteAll(data:bytes,deadline:int64) -> mysql.TransportWrite {
+    fn WriteAll(data:bytes,deadline:int64) -> Mysql.TransportWrite {
         const hex=Crypto.HexEncode(data);
         if (!self.SentSsl && !self.Secure) {
             self.Log.Send(1); var reserved=""; for i in 0..23 { reserved+="00"; }
-            if (hex!=Packet(1,"0daa0800000010002d"+reserved)) { return new mysql.TransportWrite { Ok:false, Error:"credential_or_invalid_sslrequest" }; }
-            self.SentSsl=true; return new mysql.TransportWrite { Ok:true, Error:"" };
+            if (hex!=Packet(1,"0daa0800000010002d"+reserved)) { return new Mysql.TransportWrite { Ok:false, Error:"credential_or_invalid_sslrequest" }; }
+            self.SentSsl=true; return new Mysql.TransportWrite { Ok:true, Error:"" };
         }
         self.Log.Send(3);
-        if (!self.Secure || !hex.Substr(6,2).StartsWith("02") || !hex.Contains(Crypto.HexEncode("fixture_user"))) { return new mysql.TransportWrite { Ok:false, Error:"unexpected_auth_before_trust" }; }
+        if (!self.Secure || !hex.Substr(6,2).StartsWith("02") || !hex.Contains(Crypto.HexEncode("fixture_user"))) { return new Mysql.TransportWrite { Ok:false, Error:"unexpected_auth_before_trust" }; }
         var response="00000002000000";if(self.Mode==3){response="00000000000000";}
         self.Input=Crypto.HexDecodeBytes(Packet(3,response)); self.Offset=0;
-        return new mysql.TransportWrite { Ok:true, Error:"" };
+        return new Mysql.TransportWrite { Ok:true, Error:"" };
     }
-    fn UpgradeTls(deadline:int64) -> mysql.TransportWrite {
+    fn UpgradeTls(deadline:int64) -> Mysql.TransportWrite {
         self.Log.Send(2);
-        if (!self.SentSsl || self.Mode!=2&&self.Mode!=3) { return new mysql.TransportWrite { Ok:false, Error:"synthetic_tls_rejected" }; }
-        self.Secure=true; return new mysql.TransportWrite { Ok:true, Error:"" };
+        if (!self.SentSsl || self.Mode!=2&&self.Mode!=3) { return new Mysql.TransportWrite { Ok:false, Error:"synthetic_tls_rejected" }; }
+        self.Secure=true; return new Mysql.TransportWrite { Ok:true, Error:"" };
     }
     fn Close() { self.Log.Send(4); }
 }
@@ -39,7 +39,7 @@ class MockTransport implements mysql.BoundedTransport {
 fn RequiredSslRequestBeforeAnyAuthenticationAndNoDowngrade() {
     for mode in [0,1,2,3] {
         const log:Channel<int> = Channel.Create(8);
-        const session=new mysql.BoundedSession { Transport:new MockTransport { Mode:mode, Input:Crypto.HexDecodeBytes(Packet(0,Greeting(mode!=0))), Offset:0, SentSsl:false, Secure:false, Log:log }, Connected:true, State:"handshake", Error:"", TimeoutMs:1000, Limit:4096, Remaining:4096, DeadlineUs:Time.NowUs()+1000000 };
+        const session=new Mysql.BoundedSession { Transport:new MockTransport { Mode:mode, Input:Crypto.HexDecodeBytes(Packet(0,Greeting(mode!=0))), Offset:0, SentSsl:false, Secure:false, Log:log }, Connected:true, State:"handshake", Error:"", TimeoutMs:1000, Limit:4096, Remaining:4096, DeadlineUs:Time.NowUs()+1000000 };
         const ok=session.AuthenticateNative("fixture_user","synthetic_secret","fixture_db",true);
         if (mode==0) { Assert(!ok && !session.Connected); AssertEq(session.Error,"tls_not_offered"); AssertEq(log.Receive(),4); }
         else if (mode==1) { Assert(!ok && !session.Connected); AssertEq(session.Error,"synthetic_tls_rejected"); AssertEq(log.Receive(),1); AssertEq(log.Receive(),2); AssertEq(log.Receive(),4); }

@@ -1,24 +1,24 @@
-import mysql;
-import "../src/Lib.wang" as pool;
+import Mysql;
+import "../src/Lib.wang" as MysqlPool;
 @Test
 fn PoolAdmissionNoNetworkAndOpaqueRefusals(){
     const id="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     for endpoint in ["","localhost:3306","127.0.0.1:0","127.0.0.1:65536","127.0.0.1:01","127.0.0.1:1x"]{
-        const p=pool.NewLocalNativePool(endpoint,"user","secret","game",id,2,10,100,4096);Assert(p.Stats().Closed);AssertEq(p.Stats().Error,"invalid_pool_options");Assert(!p.Acquire().Ok);p.Close();
+        const p=MysqlPool.NewLocalNativePool(endpoint,"user","secret","game",id,2,10,100,4096);Assert(p.Stats().Closed);AssertEq(p.Stats().Error,"invalid_pool_options");Assert(!p.Acquire().Ok);p.Close();
     }
-    for bad in ["","0000000000000000000000000000000000000000000000000000000000000000","0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"]{Assert(pool.NewLocalNativePool("127.0.0.1:1","user","secret","game",bad,2,10,100,4096).Stats().Closed);}
-    for size in [0,65]{Assert(pool.NewLocalNativePool("127.0.0.1:1","user","secret","game",id,size,10,100,4096).Stats().Closed);}
-    const p=pool.NewLocalNativePool("127.0.0.1:1","user","secret","game",id,64,10,0,4096);
+    for bad in ["","0000000000000000000000000000000000000000000000000000000000000000","0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"]{Assert(MysqlPool.NewLocalNativePool("127.0.0.1:1","user","secret","game",bad,2,10,100,4096).Stats().Closed);}
+    for size in [0,65]{Assert(MysqlPool.NewLocalNativePool("127.0.0.1:1","user","secret","game",id,size,10,100,4096).Stats().Closed);}
+    const p=MysqlPool.NewLocalNativePool("127.0.0.1:1","user","secret","game",id,64,10,0,4096);
     AssertEq(p.Stats().Empty,64);AssertEq(p.Stats().Leased,0);AssertEq(p.Sweep(),0);p.Close();p.Close();
     const stale=p.Acquire();Assert(!stale.Ok);AssertEq(stale.Error,"pool_closed");Assert(!p.IsActive(stale));Assert(!p.Release(stale).Ok);Assert(!p.ExecutePrepared(stale,"INSERT INTO x VALUES(1)",List.New()).UnknownOutcome);Assert(!p.QueryPreparedTyped(stale,"SELECT 1",List.New(),1,1).Ok);Assert(!p.BeginTransaction(stale).Ok&&!p.CommitTransaction(stale).Ok&&!p.RollbackTransaction(stale).Ok);
 }
-class refuseConnector implements pool.TrustedConnector {
-    Calls:int32;fn Connect(timeoutMs:int32,maxReplyBytes:int32)->mysql.BoundedSession{self.Calls+=1;return mysql.ClosedBoundedSession("synthetic_refusal");}
+class refuseConnector implements MysqlPool.TrustedConnector {
+    Calls:int32;fn Connect(timeoutMs:int32,maxReplyBytes:int32)->Mysql.BoundedSession{self.Calls+=1;return Mysql.ClosedBoundedSession("synthetic_refusal");}
 }
 @Test
 fn TrustedEngineOneAttemptAndClose(){
     const id="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-    const engine=pool.NewTrustedPoolEngine("game",id,2,10,100,4096);const connector=new refuseConnector{Calls:0};
+    const engine=MysqlPool.NewTrustedPoolEngine("game",id,2,10,100,4096);const connector=new refuseConnector{Calls:0};
     const failed=engine.AcquireWithConnector(connector);Assert(!failed.Ok);AssertEq(failed.Error,"connect_or_auth_failed");AssertEq(connector.Calls,1);AssertEq(engine.Stats().Empty,2);
     engine.Close();Assert(!engine.AcquireWithConnector(connector).Ok);AssertEq(connector.Calls,1);
 }

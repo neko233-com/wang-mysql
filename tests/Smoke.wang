@@ -1,0 +1,17 @@
+import "../src/Lib.wang" as Mysql;
+
+fn main() {
+    Io.Println(Mysql.QuoteString("O'Reilly\\path"));
+    Io.Println(Mysql.QuoteIdentifier("game.player"));
+    Io.Println(Mysql.QuoteIdentifier("select"));
+
+    const q = Mysql.Select("game.player", ["id", "name"]);
+    q.Where("level >= 10");
+    q.OrderBy("id", "DESC");
+    q.Limit(20);
+    Io.Println(q.Build());
+
+    Io.Println(Mysql.InsertInto("game.player", ["id", "name"], ["1", "Neko"]));
+    Io.Println(Mysql.Update("game.player").Set("name", "Mika").Where("id = 1").Build());
+    Io.Println(Mysql.DeleteFrom("game.player").Where("id = 1").Build());
+}

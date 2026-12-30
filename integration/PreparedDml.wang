@@ -1,20 +1,20 @@
 // Disposable local MariaDB fixture only. Pass explicitly allocated port and
 // synthetic test password. Never point this test at an existing database.
-import "../src/lib.wang" as mysql;
+import "../src/Lib.wang" as Mysql;
 
 fn main() {
     var args = Os.Args();
     AssertEq(args.Len(), 2);
     var port = ParseI64(args.Get(0));
     var secret = args.Get(1);
-    var client = mysql.Connect("127.0.0.1", port, "root", secret, "wang");
+    var client = Mysql.Connect("127.0.0.1", port, "root", secret, "wang");
     Assert(client.Exec("CREATE TABLE prepared_fixture(id BIGINT PRIMARY KEY, name TEXT, active BOOL, detail TEXT NULL) ENGINE=InnoDB").Ok);
-    var parameters: List<mysql.PreparedParameter> = List.New();
+    var parameters: List<Mysql.PreparedParameter> = List.New();
     var text = r#"hero'; DROP TABLE prepared_fixture; -- 茶"#;
-    parameters.Push(mysql.Int64Parameter(-9000000000));
-    parameters.Push(mysql.TextParameter(text));
-    parameters.Push(mysql.BoolParameter(true));
-    parameters.Push(mysql.NullParameter());
+    parameters.Push(Mysql.Int64Parameter(-9000000000));
+    parameters.Push(Mysql.TextParameter(text));
+    parameters.Push(Mysql.BoolParameter(true));
+    parameters.Push(Mysql.NullParameter());
     Assert(client.Begin().Ok);
     var inserted = client.ExecPrepared("INSERT INTO prepared_fixture VALUES (?, ?, ?, ?)", parameters);
     if (!inserted.Ok) { Panic(inserted.Error); }
@@ -27,21 +27,21 @@ fn main() {
     AssertEq(selected.Rows.Get(0).Get(3), "1");
     Assert(client.Rollback().Ok);
     AssertEq(client.Query("SELECT COUNT(*) FROM prepared_fixture").Rows.Get(0).Get(0), "0");
-    var wrong: List<mysql.PreparedParameter> = List.New();
+    var wrong: List<Mysql.PreparedParameter> = List.New();
     Assert(!client.ExecPrepared("INSERT INTO prepared_fixture VALUES (?, ?, ?, ?)", wrong).Ok);
     Assert(client.Begin().Ok);
     Assert(client.ExecPrepared("INSERT INTO prepared_fixture VALUES (?, ?, ?, ?)", parameters).Ok);
     Assert(client.Commit().Ok);
     Assert(!client.ExecPrepared("INSERT INTO prepared_fixture VALUES (?, ?, ?, ?)", parameters).Ok);
     AssertEq(client.Query("SELECT COUNT(*) FROM prepared_fixture").Rows.Get(0).Get(0), "1");
-    var noParameters: List<mysql.PreparedParameter> = List.New();
+    var noParameters: List<Mysql.PreparedParameter> = List.New();
     Assert(client.ExecPrepared("DELETE FROM prepared_fixture", noParameters).Ok);
     Assert(!client.ExecPrepared("SELECT 1", noParameters).Ok);
     Assert(client.Begin().Ok);
     Assert(client.ExecPrepared("INSERT INTO prepared_fixture VALUES (?, ?, ?, ?)", parameters).Ok);
     client.Close();
     Assert(!client.ExecPrepared("DELETE FROM prepared_fixture", noParameters).Ok);
-    var observer = mysql.Connect("127.0.0.1", port, "root", secret, "wang");
+    var observer = Mysql.Connect("127.0.0.1", port, "root", secret, "wang");
     AssertEq(observer.Query("SELECT COUNT(*) FROM prepared_fixture").Rows.Get(0).Get(0), "0");
     Assert(observer.Exec("DROP TABLE prepared_fixture").Ok);
     observer.Close();

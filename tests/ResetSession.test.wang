@@ -1,24 +1,24 @@
-import "../src/lib.wang" as mysql;
+import "../src/Lib.wang" as Mysql;
 fn Packet(seq:int32,hex:string)->string {
     const n=hex.Len()/2;const digits="0123456789abcdef";
     var out="";var v=n;for i in 0..3{const b=v%256;out+=digits.Substr(b/16,1)+digits.Substr(b%16,1);v/=256;}
     return out+digits.Substr(seq/16,1)+digits.Substr(seq%16,1)+hex;
 }
-class resetPeer implements mysql.BoundedTransport {
+class resetPeer implements Mysql.BoundedTransport {
     Mode:int32;
     Phase:int32;
     Input:bytes;
     Offset:int32;
     Closed:bool;
-    fn ReadExact(count:int32,deadline:int64)->mysql.TransportRead {
-        if(self.Closed||count<0||self.Offset+count>self.Input.Len()){return new mysql.TransportRead{Ok:false,Data:Bytes.New(0),Error:"truncated"};}
+    fn ReadExact(count:int32,deadline:int64)->Mysql.TransportRead {
+        if(self.Closed||count<0||self.Offset+count>self.Input.Len()){return new Mysql.TransportRead{Ok:false,Data:Bytes.New(0),Error:"truncated"};}
         const data=self.Input.Slice(self.Offset,self.Offset+count);self.Offset+=count;
-        return new mysql.TransportRead{Ok:true,Data:data,Error:""};
+        return new Mysql.TransportRead{Ok:true,Data:data,Error:""};
     }
-    fn WriteAll(data:bytes,deadline:int64)->mysql.TransportWrite {
-        if(self.Closed){return new mysql.TransportWrite{Ok:false,Error:"closed"};}
+    fn WriteAll(data:bytes,deadline:int64)->Mysql.TransportWrite {
+        if(self.Closed){return new Mysql.TransportWrite{Ok:false,Error:"closed"};}
         var want="1f";if(self.Phase==1){want="02"+Crypto.HexEncode("game");}else if(self.Phase==2){want="03"+Crypto.HexEncode("SET NAMES utf8mb4 COLLATE utf8mb4_general_ci");}
-        if(self.Phase>=3||Crypto.HexEncode(data)!=Packet(0,want)){return new mysql.TransportWrite{Ok:false,Error:"unexpected_command"};}
+        if(self.Phase>=3||Crypto.HexEncode(data)!=Packet(0,want)){return new Mysql.TransportWrite{Ok:false,Error:"unexpected_command"};}
         self.Phase+=1;var body="00000002000000";var seq:int32=1;
         if(self.Mode==1&&self.Phase==1){body="00000000000000";} // missing autocommit
         if(self.Mode==2&&self.Phase==1){body="00000002000100";} // warning
@@ -26,18 +26,18 @@ class resetPeer implements mysql.BoundedTransport {
         if(self.Mode==4&&self.Phase==2){body="ff1504";} // server ERR
         if(self.Mode==5&&self.Phase==3){body="0000000200000000";} // extra payload
         if(self.Mode==6&&self.Phase==3){seq=2;}
-        if(self.Mode==7&&self.Phase==2){self.Input=Bytes.New(0);self.Offset=0;return new mysql.TransportWrite{Ok:true,Error:""};}
+        if(self.Mode==7&&self.Phase==2){self.Input=Bytes.New(0);self.Offset=0;return new Mysql.TransportWrite{Ok:true,Error:""};}
         self.Input=Crypto.HexDecodeBytes(Packet(seq,body));self.Offset=0;
-        return new mysql.TransportWrite{Ok:true,Error:""};
+        return new Mysql.TransportWrite{Ok:true,Error:""};
     }
-    fn UpgradeTls(deadline:int64)->mysql.TransportWrite{return new mysql.TransportWrite{Ok:false,Error:"unsupported"};}
+    fn UpgradeTls(deadline:int64)->Mysql.TransportWrite{return new Mysql.TransportWrite{Ok:false,Error:"unsupported"};}
     fn Close(){self.Closed=true;}
 }
 @Test
 fn ExactResetThreeCommandsAndFailClose(){
     for mode in 0..8{
         const peer=new resetPeer{Mode:mode,Phase:0,Input:Bytes.New(0),Offset:0,Closed:false};
-        const session=new mysql.BoundedSession{Transport:peer,Connected:true,State:"idle",Error:"",TimeoutMs:1000,Limit:4096,Remaining:4096,DeadlineUs:0};
+        const session=new Mysql.BoundedSession{Transport:peer,Connected:true,State:"idle",Error:"",TimeoutMs:1000,Limit:4096,Remaining:4096,DeadlineUs:0};
         const result=session.ResetForReuse("game");
         if(mode==0){Assert(result.Ok&&!result.UnknownOutcome&&session.Connected);AssertEq(peer.Phase,3);AssertEq(result.Affected,0);session.Close();}
         else {Assert(!result.Ok&&result.UnknownOutcome&&!session.Connected&&peer.Closed);AssertEq(session.State,"closed");Assert(!session.ResetForReuse("game").Ok);}
@@ -46,7 +46,7 @@ fn ExactResetThreeCommandsAndFailClose(){
 @Test
 fn ResetRefusesActiveOrInvalidDatabaseBeforeDispatch(){
     const peer=new resetPeer{Mode:0,Phase:0,Input:Bytes.New(0),Offset:0,Closed:false};
-    const session=new mysql.BoundedSession{Transport:peer,Connected:true,State:"transaction",Error:"",TimeoutMs:1000,Limit:4096,Remaining:4096,DeadlineUs:0};
+    const session=new Mysql.BoundedSession{Transport:peer,Connected:true,State:"transaction",Error:"",TimeoutMs:1000,Limit:4096,Remaining:4096,DeadlineUs:0};
     const active=session.ResetForReuse("game");Assert(!active.Ok&&!active.UnknownOutcome);AssertEq(peer.Phase,0);
     session.State="idle";const invalid=session.ResetForReuse("");Assert(!invalid.Ok&&!invalid.UnknownOutcome);AssertEq(peer.Phase,0);session.Close();
 }

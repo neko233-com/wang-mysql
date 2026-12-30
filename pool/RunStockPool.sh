@@ -11,8 +11,8 @@ trap cleanup EXIT HUP INT TERM
 mkdir "$scratch/app" "$scratch/run" "$scratch/empty-path"
 unset WANG_TLS_STATIC_ARCHIVE WANG_TLS_UNWIND_ARCHIVE
 if [[ "$pin" == local ]];then
- cp src/lib.wang "$scratch/app/Mysql.wang";sed 's/^import mysql;/import "Mysql.wang" as mysql;/' pool/src/Lib.wang > "$scratch/app/Pool.wang"
- sed -e 's/^import mysql;/import "Mysql.wang" as mysql;/' -e 's/^import pool;/import "Pool.wang" as pool;/' pool/integration/PoolSession.wang > "$scratch/app/Main.wang"
+ cp src/Lib.wang "$scratch/app/Mysql.wang";sed 's/^import Mysql;/import "Mysql.wang" as Mysql;/' pool/src/Lib.wang > "$scratch/app/Pool.wang"
+ sed -e 's/^import Mysql;/import "Mysql.wang" as Mysql;/' -e 's/^import MysqlPool;/import "Pool.wang" as MysqlPool;/' pool/integration/PoolSession.wang > "$scratch/app/Main.wang"
  CWANG=0 "$compiler" check "$scratch/app/Main.wang" --ownership
  env PATH="$scratch/empty-path" CWANG=0 "$compiler" build-bin "$scratch/app/Main.wang" --backend native --no-plugins --target linux -o "$scratch/run"
 else
@@ -24,11 +24,11 @@ name = "wang-mysql-stock-pool-gate"
 version = "0.1.0"
 entry = "Main.wang"
 [dependencies]
-mysql = { git = "https://github.com/neko233-com/wang-mysql", branch = "main" }
-pool = { git_package = { origin = "https://github.com/neko233-com/wang-mysql", branch = "main", subdir = "pool" } }
+Mysql = { git = "https://github.com/neko233-com/wang-mysql", branch = "main" }
+MysqlPool = { git_package = { origin = "https://github.com/neko233-com/wang-mysql", branch = "main", subdir = "pool" } }
 MANIFEST
- CWANG=0 "$compiler" get . --install mysql --commit "$pin" --install pool --commit "$pin" --reachable
- python3 -B -c 'import sys,tomllib;d=tomllib.load(open("wang.lock","rb"));r={x["name"]:x for x in d["packages"]};assert d["version"]==3 and set(r)=={"mysql","pool"} and all(x["git"]=="https://github.com/neko233-com/wang-mysql" and x["commit"]==sys.argv[1] for x in r.values()) and not r["mysql"].get("subdir") and r["pool"]["subdir"]=="pool";print("exact root+pool two-row v3 lock")' "$pin"
+ CWANG=0 "$compiler" get . --install Mysql --commit "$pin" --install MysqlPool --commit "$pin" --reachable
+ python3 -B -c 'import sys,tomllib;d=tomllib.load(open("wang.lock","rb"));r={x["name"]:x for x in d["packages"]};assert d["version"]==3 and set(r)=={"Mysql","MysqlPool"} and all(x["git"]=="https://github.com/neko233-com/wang-mysql" and x["commit"]==sys.argv[1] for x in r.values()) and not r["Mysql"].get("subdir") and r["MysqlPool"]["subdir"]=="pool";print("exact root+pool two-row v3 lock")' "$pin"
  before=$(shasum -a256 wang.lock|cut -d' ' -f1);export GIT_ALLOW_PROTOCOL=none
  CWANG=0 "$compiler" check . --ownership;CWANG=0 "$compiler" build-bin . --backend native --no-plugins --target linux -o "$scratch/run";mv "$scratch/run/wang-mysql-stock-pool-gate" "$scratch/run/Main"
  [[ "$before" == "$(shasum -a256 wang.lock|cut -d' ' -f1)" ]];echo "OFFLINE_MYSQL_POOL_LOCK_SHA256 $before"

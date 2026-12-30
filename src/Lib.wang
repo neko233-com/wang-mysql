@@ -5,8 +5,8 @@
 // returns UTF-8 lossy strings, which cannot represent MySQL packet payloads.
 // See README.md for the exact boundary and the planned protocol steps.
 
-import binary;
-import utf8;
+import Binary;
+import Utf8;
 
 pub fn EscapeString(text: string) -> string {
     var out: string = text;
@@ -364,7 +364,7 @@ pub fn NativePasswordResponse(password: string, nonce_hex: string) -> string {
 pub class CachingSha2Response { Ok:bool; ResponseHex:string; }
 // @api Compute exact caching_sha2_password challenge response from a 20-byte hex nonce. | 根据20字节十六进制随机数计算精确 caching_sha2_password 挑战响应。
 pub fn CachingSha2PasswordResponse(password:string,nonceHex:string)->CachingSha2Response{
-    if(nonceHex.Len()!=40||password.AsBytes().Len()>4096||password.Contains("\u{0000}")||!utf8.valid(password.AsBytes())){return new CachingSha2Response{Ok:false,ResponseHex:""};}
+    if(nonceHex.Len()!=40||password.AsBytes().Len()>4096||password.Contains("\u{0000}")||!Utf8.valid(password.AsBytes())){return new CachingSha2Response{Ok:false,ResponseHex:""};}
     const nonce=nonceHex.ToLower();for i in 0..40{const c=nonce.Substr(i,1);if(!((c>="0"&&c<="9")||(c>="a"&&c<="f"))){return new CachingSha2Response{Ok:false,ResponseHex:""};}}
     if(password==""){return new CachingSha2Response{Ok:true,ResponseHex:""};}
     const h1=Crypto.Sha256Hex(Crypto.HexEncode(password));const h2=Crypto.Sha256Hex(h1);const h3=Crypto.Sha256Hex(h2+nonce);
@@ -1024,7 +1024,7 @@ fn ReadByteLength(data:bytes,offset:int32,limit:int32) -> ByteLength {
     var width:int32=0;
     if (marker==252) { width=2; } else if (marker==253) { width=3; } else if (marker==254) { width=8; }
     if (width==0 || offset+1>data.Len()-width || (width==8 && data[offset+width]>=128)) { return InvalidByteLength(); }
-    const number=binary.read_le(data,offset+1,width);
+    const number=Binary.read_le(data,offset+1,width);
     if (number<0 || number>limit) { return InvalidByteLength(); }
     return new ByteLength { Ok:true, Value:number as int32, Next:offset+1+width };
 }
@@ -1062,17 +1062,17 @@ pub fn DecodePreparedColumn(data:bytes) -> ParsedPreparedColumn {
         if (!field.Ok || field.Value>data.Len()-field.Next) { return InvalidColumn("invalid_column_identifier"); }
         if (i==4) {
             const raw=data.Slice(field.Next,field.Next+field.Value);
-            if (!utf8.valid(raw)) { return InvalidColumn("invalid_column_name_utf8"); }
+            if (!Utf8.valid(raw)) { return InvalidColumn("invalid_column_name_utf8"); }
             name=raw.AsString();
         }
         offset=field.Next+field.Value;
     }
     if (offset>=data.Len() || data[offset]!=12 || data.Len()-offset!=13) { return InvalidColumn("invalid_column_metadata_layout"); }
     offset+=1;
-    const charset=binary.read_le(data,offset,2) as int32;
-    const length=binary.read_le(data,offset+2,4);
+    const charset=Binary.read_le(data,offset,2) as int32;
+    const length=Binary.read_le(data,offset+2,4);
     const code=data[offset+6] as int32;
-    const flags=binary.read_le(data,offset+7,2) as int32;
+    const flags=Binary.read_le(data,offset+7,2) as int32;
     const unsigned=flags/32%2==1;
     var width:int32=0; var kind=""; var precision:int32=0; var scale:int32=0;
     if (code==1) { width=1; kind="int64"; }
@@ -1113,7 +1113,7 @@ pub fn DecodePreparedTypedRow(data:bytes,columns:List<PreparedColumn>) -> Parsed
             if (!(width==1 || width==2 || width==4 || width==8) || offset>data.Len()-width) { return InvalidTypedRow("invalid_integer_column"); }
             if (column.Unsigned && width==8 && data[offset+7]>=128) { return InvalidTypedRow("unsigned_int64_overflow"); }
             var value:int64=0;
-            if (column.Unsigned) { value=binary.read_le(data,offset,width); } else { value=binary.read_signed_le(data,offset,width); }
+            if (column.Unsigned) { value=Binary.read_le(data,offset,width); } else { value=Binary.read_signed_le(data,offset,width); }
             values.Push(new PreparedValue { Kind:"int64", Integer:value, Text:"", Data:Bytes.New(0) }); offset+=width;
         } else if (column.Kind=="string" || column.Kind=="decimal" || column.Kind=="bytes") {
             const length=ReadByteLength(data,offset,data.Len());
@@ -1123,7 +1123,7 @@ pub fn DecodePreparedTypedRow(data:bytes,columns:List<PreparedColumn>) -> Parsed
                 if (raw.Len()>column.ColumnLength) { return InvalidTypedRow("binary_column_length"); }
                 values.Push(new PreparedValue { Kind:"bytes", Integer:0, Text:"", Data:raw });
             } else {
-                if (!utf8.valid(raw)) { return InvalidTypedRow("invalid_text_utf8"); }
+                if (!Utf8.valid(raw)) { return InvalidTypedRow("invalid_text_utf8"); }
                 const text=raw.AsString();
                 if (column.Kind=="decimal" && !ValidDecimal(text,column.Precision,column.Scale,column.Unsigned)) { return InvalidTypedRow("invalid_decimal_value"); }
                 values.Push(new PreparedValue { Kind:column.Kind, Integer:0, Text:text, Data:Bytes.New(0) });
@@ -1334,7 +1334,7 @@ pub class BoundedSession {
     }
     // @api Reset only known idle session via exact COM_RESET_CONNECTION, original database and fixed UTF8 collation under one deadline. | 仅复位已知空闲会话，精确重设原始数据库及固定 UTF8 排序规则，共用单期限。
     pub fn ResetForReuse(database:string) -> BoundedDmlResult {
-        if (!self.Connected || self.State!="idle" || database.Len()<1 || database.AsBytes().Len()>256 || database.Contains("\u{0000}") || !utf8.valid(database.AsBytes())) {
+        if (!self.Connected || self.State!="idle" || database.Len()<1 || database.AsBytes().Len()>256 || database.Contains("\u{0000}") || !Utf8.valid(database.AsBytes())) {
             return BoundedDmlFailure("invalid_reset_state_or_database",false,0);
         }
         self.BeginOperation();
@@ -1526,7 +1526,7 @@ pub fn ValidBoundedOptions(user:string,password:string,database:string,timeoutMs
 }
 // @api Validate modern caching_sha2_password TLS session inputs before any dial. | 在拨号前校验现代 caching_sha2_password TLS 会话参数。
 pub fn ValidCachingSha2Options(user:string,password:string,database:string,timeoutMs:int32,maxReplyBytes:int32)->bool{
-    return ValidBoundedOptions(user,password,database,timeoutMs,maxReplyBytes)&&!password.Contains("\u{0000}")&&utf8.valid(user.AsBytes())&&utf8.valid(password.AsBytes())&&utf8.valid(database.AsBytes());
+    return ValidBoundedOptions(user,password,database,timeoutMs,maxReplyBytes)&&!password.Contains("\u{0000}")&&Utf8.valid(user.AsBytes())&&Utf8.valid(password.AsBytes())&&Utf8.valid(database.AsBytes());
 }
 // Explicit trusted local-only mysql_native_password (weak challenge auth).
 pub fn ConnectLocalNative(address:string,user:string,password:string,database:string,timeoutMs:int32,maxReplyBytes:int32) -> BoundedSession {

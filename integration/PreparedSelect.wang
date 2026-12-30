@@ -1,16 +1,16 @@
 // Disposable MariaDB only: independent observer creates the schema and seed rows.
-import "../src/lib.wang" as mysql;
+import "../src/Lib.wang" as Mysql;
 fn main() {
     const args=Os.Args(); AssertEq(args.Len(),2);
     const port=ParseI64(args[0]); const secret=args[1]; const address="127.0.0.1:"+ToString(port);
-    const observer=mysql.Connect("127.0.0.1",port,"root",secret,"wang");
+    const observer=Mysql.Connect("127.0.0.1",port,"root",secret,"wang");
     Assert(observer.Exec("CREATE TABLE select_fixture (id BIGINT PRIMARY KEY, tiny TINYINT, small SMALLINT, medium MEDIUMINT, normal INT, u BIGINT UNSIGNED, txt TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, empty_value VARCHAR(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, nullable_value VARCHAR(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL, unsupported DECIMAL(10,2), raw VARBINARY(10)) ENGINE=InnoDB").Ok);
     Assert(observer.Exec("INSERT INTO select_fixture (id,tiny,small,medium,normal,u,txt,empty_value,nullable_value,unsupported,raw) VALUES (-9223372036854775808,-128,-32768,-8388608,-2147483648,9223372036854775807,'','','',1.20,X'ff')").Ok);
     Assert(observer.Exec("INSERT INTO select_fixture (id,u) VALUES (1,18446744073709551615)").Ok);
-    const client=mysql.ConnectLocalNative(address,"root",secret,"wang",2000,65536); Assert(client.Connected);
-    var update:List<mysql.PreparedParameter> = List.New(); update.Push(mysql.TextParameter("英雄茶")); update.Push(mysql.NullParameter()); update.Push(mysql.Int64Parameter(-9223372036854775807-1));
+    const client=Mysql.ConnectLocalNative(address,"root",secret,"wang",2000,65536); Assert(client.Connected);
+    var update:List<Mysql.PreparedParameter> = List.New(); update.Push(Mysql.TextParameter("英雄茶")); update.Push(Mysql.NullParameter()); update.Push(Mysql.Int64Parameter(-9223372036854775807-1));
     Assert(client.ExecPrepared("UPDATE select_fixture SET txt=?, nullable_value=? WHERE id=?",update).Ok);
-    var parameters:List<mysql.PreparedParameter> = List.New(); parameters.Push(mysql.Int64Parameter(-9223372036854775807-1));
+    var parameters:List<Mysql.PreparedParameter> = List.New(); parameters.Push(Mysql.Int64Parameter(-9223372036854775807-1));
     const query="SELECT tiny,small,medium,normal,id,u,txt,empty_value,nullable_value FROM select_fixture WHERE id=?";
     Assert(client.Begin().Ok);
     const result=client.QueryPrepared(query,parameters,16,4);
@@ -20,19 +20,19 @@ fn main() {
     AssertEq(Json.AsI64(row.Get(0)),-128); AssertEq(Json.AsI64(row.Get(1)),-32768); AssertEq(Json.AsI64(row.Get(2)),-8388608); AssertEq(Json.AsI64(row.Get(3)),-2147483648); AssertEq(Json.AsI64(row.Get(4)),-9223372036854775807-1); AssertEq(Json.AsI64(row.Get(5)),9223372036854775807);
     AssertEq(result.Columns.Get(5).Name,"u"); Assert(result.Columns.Get(5).Unsigned); AssertEq(Json.AsString(row.Get(6)),"英雄茶"); AssertEq(Json.Type(row.Get(7)),"string"); AssertEq(Json.AsString(row.Get(7)),""); AssertEq(Json.Type(row.Get(8)),"null");
     Assert(client.Rollback().Ok);
-    var missing:List<mysql.PreparedParameter> = List.New(); missing.Push(mysql.Int64Parameter(999));
+    var missing:List<Mysql.PreparedParameter> = List.New(); missing.Push(Mysql.Int64Parameter(999));
     const empty=client.QueryPrepared(query,missing,16,4); Assert(empty.Ok && empty.Rows.Len()==0 && empty.Columns.Len()==9);
     const oversized=client.QueryPrepared("SELECT id FROM select_fixture",List.New(),4,1);
     Assert(!oversized.Ok && oversized.UnknownOutcome && !client.Connected && oversized.Rows.Len()==0); AssertEq(oversized.Error,"result_row_limit");
     for statement in ["SELECT 1.5E0 FROM select_fixture","SELECT CURDATE() FROM select_fixture","SELECT id,u FROM select_fixture"] {
-        const retry=mysql.ConnectLocalNative(address,"root",secret,"wang",2000,65536); Assert(retry.Connected);
+        const retry=Mysql.ConnectLocalNative(address,"root",secret,"wang",2000,65536); Assert(retry.Connected);
         const invalid=retry.QueryPrepared(statement,List.New(),1,4);
         Assert(!invalid.Ok && !invalid.UnknownOutcome && !retry.Connected && invalid.Rows.Len()==0);
     }
-    const overflow=mysql.ConnectLocalNative(address,"root",secret,"wang",2000,65536); Assert(overflow.Connected);
+    const overflow=Mysql.ConnectLocalNative(address,"root",secret,"wang",2000,65536); Assert(overflow.Connected);
     const unsigned=overflow.QueryPrepared("SELECT u FROM select_fixture WHERE id=1",List.New(),4,4);
     Assert(!unsigned.Ok && unsigned.UnknownOutcome && !overflow.Connected && unsigned.Rows.Len()==0); AssertEq(unsigned.Error,"unsigned_int64_overflow");
-    const recovered=mysql.ConnectLocalNative(address,"root",secret,"wang",2000,65536); Assert(recovered.Connected);
+    const recovered=Mysql.ConnectLocalNative(address,"root",secret,"wang",2000,65536); Assert(recovered.Connected);
     Assert(recovered.QueryPrepared(query,parameters,16,4).Ok); recovered.Close();
     Assert(observer.Exec("DROP TABLE select_fixture").Ok); observer.Close();
     Io.Println("bounded MariaDB prepared SELECT typed rows, transaction, limits and explicit reconnect passed");

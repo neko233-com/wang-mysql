@@ -1,4 +1,4 @@
-import "../src/lib.wang" as mysql;
+import "../src/Lib.wang" as Mysql;
 
 fn Port() -> int64 {
     const result = Sys.OsEnv("WANG_MYSQL_PORT");
@@ -22,7 +22,7 @@ fn Password() -> string {
 
 @Test
 fn mysql_real_server_round_trip() {
-    const client = mysql.Connect("127.0.0.1", Port(), "root", Password(), "wang");
+    const client = Mysql.Connect("127.0.0.1", Port(), "root", Password(), "wang");
     const ping = client.Exec("SELECT 1 AS answer");
     if(!ping.Ok){ Panic("mysql: "+ping.Error); }
     AssertEq(ping.Columns.Get(0), "answer");

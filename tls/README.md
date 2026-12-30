@@ -12,12 +12,12 @@ Use a same-repository application manifest, e.g.:
 
 ```toml
 [dependencies]
-mysql = { git = "https://github.com/neko233-com/wang-mysql", branch = "main" }
-mysql_tls = { git_package = { origin = "https://github.com/neko233-com/wang-mysql", branch = "main", subdir = "tls" } }
+Mysql = { git = "https://github.com/neko233-com/wang-mysql", branch = "main" }
+MysqlTls = { git_package = { origin = "https://github.com/neko233-com/wang-mysql", branch = "main", subdir = "tls" } }
 ```
 
 Install the child alias at one exact reviewed reachable public commit with
-`wang get . --install mysql_tls --commit <commit> --reachable`; the resolver
+`wang get . --install MysqlTls --commit <commit> --reachable`; the resolver
 installs both root and child together. The app v3 lock
 must bind root and child to the **same** immutable commit; no tracked
 self-referential child lock. Use a reviewed Wang compiler with the official bundled TLS provider, verified
@@ -29,12 +29,12 @@ targets are unsupported for actual TLS. Historical external archive receipts
 below are transitional, not the current default.
 
 ```wang
-import mysql;
-import mysql_tls;
-const session = mysql_tls.ConnectTlsNative("127.0.0.1:3306", "db.example.com", caDer,
+import Mysql;
+import MysqlTls;
+const session = MysqlTls.ConnectTlsNative("127.0.0.1:3306", "db.example.com", caDer,
     user, password, database, 2000, 65536);
 if (session.Connected) {
-    const result = session.QueryPreparedTyped("SELECT price FROM items WHERE id=?", [mysql.Int64Parameter(7)], 8, 1);
+    const result = session.QueryPreparedTyped("SELECT price FROM items WHERE id=?", [Mysql.Int64Parameter(7)], 8, 1);
     if (result.Ok) { /* inspect typed value */ }
     session.Close();
 }
@@ -141,3 +141,5 @@ work; `WANG_GATE_COMPILE_ONLY=1` stops before any DB or synthetic peer. The
 old separately supplied archive builds above are historical only. Independent
 Go, OpenSSL, Docker and test inspection tools are test dependencies, never
 required by ordinary Wang application compilation.
+
+Canonical source migration checked under CWANG=0 strict19f primary local root/child graph; historical live DB/native receipts are version-bound, not current peer qualification.

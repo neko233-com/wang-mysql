@@ -1,6 +1,6 @@
 // Operation-only bounded single-owner MySQL session pool. No raw session,
 // credentials, slots, identity or generation escape checked public wrappers.
-import mysql;
+import Mysql;
 pub class PoolStats {
     readonly Capacity:int32; readonly Leased:int32; readonly Idle:int32;
     readonly Empty:int32; readonly Closed:bool; readonly Error:string;
@@ -14,11 +14,11 @@ pub interface Pool {
     fn Acquire()->Lease;
     fn IsActive(lease:Lease)->bool;
     fn ReadyState(lease:Lease)->string;
-    fn ExecutePrepared(lease:Lease,sql:string,parameters:List<mysql.PreparedParameter>)->mysql.BoundedDmlResult;
-    fn QueryPreparedTyped(lease:Lease,sql:string,parameters:List<mysql.PreparedParameter>,maxColumns:int32,maxRows:int32)->mysql.TypedQueryResult;
-    fn BeginTransaction(lease:Lease)->mysql.BoundedDmlResult;
-    fn CommitTransaction(lease:Lease)->mysql.BoundedDmlResult;
-    fn RollbackTransaction(lease:Lease)->mysql.BoundedDmlResult;
+    fn ExecutePrepared(lease:Lease,sql:string,parameters:List<Mysql.PreparedParameter>)->Mysql.BoundedDmlResult;
+    fn QueryPreparedTyped(lease:Lease,sql:string,parameters:List<Mysql.PreparedParameter>,maxColumns:int32,maxRows:int32)->Mysql.TypedQueryResult;
+    fn BeginTransaction(lease:Lease)->Mysql.BoundedDmlResult;
+    fn CommitTransaction(lease:Lease)->Mysql.BoundedDmlResult;
+    fn RollbackTransaction(lease:Lease)->Mysql.BoundedDmlResult;
     fn Release(lease:Lease)->ReleaseResult;
     fn Sweep()->int32;
     fn Stats()->PoolStats;
@@ -28,17 +28,17 @@ pub interface Pool {
 // synchronous admission, never stored; same original schema and trust policy,
 // fresh authenticated unaliased BoundedSession, no raw output from pool.
 pub interface TrustedConnector {
-    fn Connect(timeoutMs:int32,maxReplyBytes:int32)->mysql.BoundedSession;
+    fn Connect(timeoutMs:int32,maxReplyBytes:int32)->Mysql.BoundedSession;
 }
 pub interface TrustedPoolEngine {
     fn AcquireWithConnector(connector:TrustedConnector)->Lease;
     fn IsActive(lease:Lease)->bool;
     fn ReadyState(lease:Lease)->string;
-    fn ExecutePrepared(lease:Lease,sql:string,parameters:List<mysql.PreparedParameter>)->mysql.BoundedDmlResult;
-    fn QueryPreparedTyped(lease:Lease,sql:string,parameters:List<mysql.PreparedParameter>,maxColumns:int32,maxRows:int32)->mysql.TypedQueryResult;
-    fn BeginTransaction(lease:Lease)->mysql.BoundedDmlResult;
-    fn CommitTransaction(lease:Lease)->mysql.BoundedDmlResult;
-    fn RollbackTransaction(lease:Lease)->mysql.BoundedDmlResult;
+    fn ExecutePrepared(lease:Lease,sql:string,parameters:List<Mysql.PreparedParameter>)->Mysql.BoundedDmlResult;
+    fn QueryPreparedTyped(lease:Lease,sql:string,parameters:List<Mysql.PreparedParameter>,maxColumns:int32,maxRows:int32)->Mysql.TypedQueryResult;
+    fn BeginTransaction(lease:Lease)->Mysql.BoundedDmlResult;
+    fn CommitTransaction(lease:Lease)->Mysql.BoundedDmlResult;
+    fn RollbackTransaction(lease:Lease)->Mysql.BoundedDmlResult;
     fn Release(lease:Lease)->ReleaseResult;
     fn Sweep()->int32;
     fn Stats()->PoolStats;
@@ -47,15 +47,15 @@ pub interface TrustedPoolEngine {
 class localConnector implements TrustedConnector {
     private readonly address:string;private readonly user:string;
     private readonly password:string;private readonly database:string;
-    fn Connect(timeoutMs:int32,maxReplyBytes:int32)->mysql.BoundedSession{return mysql.ConnectLocalNative(self.address,self.user,self.password,self.database,timeoutMs,maxReplyBytes);}
+    fn Connect(timeoutMs:int32,maxReplyBytes:int32)->Mysql.BoundedSession{return Mysql.ConnectLocalNative(self.address,self.user,self.password,self.database,timeoutMs,maxReplyBytes);}
 }
 class poolSlot {
-    private session:mysql.BoundedSession;
+    private session:Mysql.BoundedSession;
     private leased:bool;private generation:int64;private idleSinceUs:int64;
     fn drop(){self.session.Close();self.idleSinceUs=0;}
 }
-fn failedDml(reason:string)->mysql.BoundedDmlResult{return new mysql.BoundedDmlResult{Ok:false,UnknownOutcome:false,Affected:0,ServerErrorCode:0,Error:reason};}
-fn failedQuery(reason:string)->mysql.TypedQueryResult{return new mysql.TypedQueryResult{Ok:false,UnknownOutcome:false,ServerErrorCode:0,Error:reason,Columns:List.New(),Rows:List.New()};}
+fn failedDml(reason:string)->Mysql.BoundedDmlResult{return new Mysql.BoundedDmlResult{Ok:false,UnknownOutcome:false,Affected:0,ServerErrorCode:0,Error:reason};}
+fn failedQuery(reason:string)->Mysql.TypedQueryResult{return new Mysql.TypedQueryResult{Ok:false,UnknownOutcome:false,ServerErrorCode:0,Error:reason,Columns:List.New(),Rows:List.New()};}
 fn releaseResult(ok:bool,reused:bool,reason:string,unknown:bool)->ReleaseResult{return new ReleaseResult{Ok:ok,Reused:reused,Reason:reason,ResetUnknownOutcome:unknown};}
 fn invalidLease(error:string)->Lease{return new Lease{Ok:false,Error:error,identity:"",index:-1,generation:0};}
 fn validIdentity(seed:string)->bool {
@@ -104,11 +104,11 @@ class poolState implements TrustedPoolEngine {
         const slot=self.slots.Get(lease.index);return slot.leased&&slot.generation==lease.generation;
     }
     fn ReadyState(lease:Lease)->string{if(!self.IsActive(lease)){return "";}return self.slots.Get(lease.index).session.State;}
-    fn ExecutePrepared(lease:Lease,sql:string,parameters:List<mysql.PreparedParameter>)->mysql.BoundedDmlResult{if(!self.IsActive(lease)){return failedDml("stale_lease");}return self.slots.Get(lease.index).session.ExecPrepared(sql,parameters);}
-    fn QueryPreparedTyped(lease:Lease,sql:string,parameters:List<mysql.PreparedParameter>,maxColumns:int32,maxRows:int32)->mysql.TypedQueryResult{if(!self.IsActive(lease)){return failedQuery("stale_lease");}return self.slots.Get(lease.index).session.QueryPreparedTyped(sql,parameters,maxColumns,maxRows);}
-    fn BeginTransaction(lease:Lease)->mysql.BoundedDmlResult{if(!self.IsActive(lease)){return failedDml("stale_lease");}return self.slots.Get(lease.index).session.Begin();}
-    fn CommitTransaction(lease:Lease)->mysql.BoundedDmlResult{if(!self.IsActive(lease)){return failedDml("stale_lease");}return self.slots.Get(lease.index).session.Commit();}
-    fn RollbackTransaction(lease:Lease)->mysql.BoundedDmlResult{if(!self.IsActive(lease)){return failedDml("stale_lease");}return self.slots.Get(lease.index).session.Rollback();}
+    fn ExecutePrepared(lease:Lease,sql:string,parameters:List<Mysql.PreparedParameter>)->Mysql.BoundedDmlResult{if(!self.IsActive(lease)){return failedDml("stale_lease");}return self.slots.Get(lease.index).session.ExecPrepared(sql,parameters);}
+    fn QueryPreparedTyped(lease:Lease,sql:string,parameters:List<Mysql.PreparedParameter>,maxColumns:int32,maxRows:int32)->Mysql.TypedQueryResult{if(!self.IsActive(lease)){return failedQuery("stale_lease");}return self.slots.Get(lease.index).session.QueryPreparedTyped(sql,parameters,maxColumns,maxRows);}
+    fn BeginTransaction(lease:Lease)->Mysql.BoundedDmlResult{if(!self.IsActive(lease)){return failedDml("stale_lease");}return self.slots.Get(lease.index).session.Begin();}
+    fn CommitTransaction(lease:Lease)->Mysql.BoundedDmlResult{if(!self.IsActive(lease)){return failedDml("stale_lease");}return self.slots.Get(lease.index).session.Commit();}
+    fn RollbackTransaction(lease:Lease)->Mysql.BoundedDmlResult{if(!self.IsActive(lease)){return failedDml("stale_lease");}return self.slots.Get(lease.index).session.Rollback();}
     fn Release(lease:Lease)->ReleaseResult {
         if(!self.IsActive(lease)){return releaseResult(false,false,"stale_lease",false);}
         const slot=self.slots.Get(lease.index);slot.leased=false;
@@ -119,9 +119,9 @@ class poolState implements TrustedPoolEngine {
     }
 }
 pub fn NewTrustedPoolEngine(database:string,identitySeed:string,capacity:int32,timeoutMs:int32,idleMs:int32,maxReplyBytes:int32)->TrustedPoolEngine {
-    const valid=validIdentity(identitySeed)&&mysql.ValidBoundedOptions("validation-user","validation-secret",database,timeoutMs,maxReplyBytes)&&capacity>=1&&capacity<=64&&idleMs>=0&&idleMs<=600000;
+    const valid=validIdentity(identitySeed)&&Mysql.ValidBoundedOptions("validation-user","validation-secret",database,timeoutMs,maxReplyBytes)&&capacity>=1&&capacity<=64&&idleMs>=0&&idleMs<=600000;
     const slots:List<poolSlot> = List.New();var count:int32=0;var error="invalid_pool_options";var identity="";var selectedDatabase="";
-    if(valid){count=capacity;error="";identity=Crypto.Sha256("wang-mysql-pool/1:"+identitySeed);selectedDatabase=database;for i in 0..capacity{slots.Push(new poolSlot{session:mysql.ClosedBoundedSession(""),leased:false,generation:0,idleSinceUs:0});}}
+    if(valid){count=capacity;error="";identity=Crypto.Sha256("wang-mysql-pool/1:"+identitySeed);selectedDatabase=database;for i in 0..capacity{slots.Push(new poolSlot{session:Mysql.ClosedBoundedSession(""),leased:false,generation:0,idleSinceUs:0});}}
     return new poolState{identity:identity,database:selectedDatabase,capacity:count,timeoutMs:timeoutMs,idleMs:idleMs,maxReplyBytes:maxReplyBytes,slots:slots,closed:!valid,error:error,generation:0};
 }
 class localPool implements Pool {
@@ -130,18 +130,18 @@ class localPool implements Pool {
     fn Acquire()->Lease{return self.engine.AcquireWithConnector(new localConnector{address:self.address,user:self.user,database:self.database,password:self.password});}
     fn IsActive(lease:Lease)->bool{return self.engine.IsActive(lease);}
     fn ReadyState(lease:Lease)->string{return self.engine.ReadyState(lease);}
-    fn ExecutePrepared(lease:Lease,sql:string,parameters:List<mysql.PreparedParameter>)->mysql.BoundedDmlResult{return self.engine.ExecutePrepared(lease,sql,parameters);}
-    fn QueryPreparedTyped(lease:Lease,sql:string,parameters:List<mysql.PreparedParameter>,maxColumns:int32,maxRows:int32)->mysql.TypedQueryResult{return self.engine.QueryPreparedTyped(lease,sql,parameters,maxColumns,maxRows);}
-    fn BeginTransaction(lease:Lease)->mysql.BoundedDmlResult{return self.engine.BeginTransaction(lease);}
-    fn CommitTransaction(lease:Lease)->mysql.BoundedDmlResult{return self.engine.CommitTransaction(lease);}
-    fn RollbackTransaction(lease:Lease)->mysql.BoundedDmlResult{return self.engine.RollbackTransaction(lease);}
+    fn ExecutePrepared(lease:Lease,sql:string,parameters:List<Mysql.PreparedParameter>)->Mysql.BoundedDmlResult{return self.engine.ExecutePrepared(lease,sql,parameters);}
+    fn QueryPreparedTyped(lease:Lease,sql:string,parameters:List<Mysql.PreparedParameter>,maxColumns:int32,maxRows:int32)->Mysql.TypedQueryResult{return self.engine.QueryPreparedTyped(lease,sql,parameters,maxColumns,maxRows);}
+    fn BeginTransaction(lease:Lease)->Mysql.BoundedDmlResult{return self.engine.BeginTransaction(lease);}
+    fn CommitTransaction(lease:Lease)->Mysql.BoundedDmlResult{return self.engine.CommitTransaction(lease);}
+    fn RollbackTransaction(lease:Lease)->Mysql.BoundedDmlResult{return self.engine.RollbackTransaction(lease);}
     fn Release(lease:Lease)->ReleaseResult{return self.engine.Release(lease);}
     fn Sweep()->int32{return self.engine.Sweep();}
     fn Stats()->PoolStats{return self.engine.Stats();}
     fn Close(){self.engine.Close();self.password="";}
 }
 pub fn NewLocalNativePool(address:string,user:string,password:string,database:string,identitySeed:string,capacity:int32,timeoutMs:int32,idleMs:int32,maxReplyBytes:int32)->Pool {
-    const valid=localEndpoint(address)&&mysql.ValidBoundedOptions(user,password,database,timeoutMs,maxReplyBytes);
+    const valid=localEndpoint(address)&&Mysql.ValidBoundedOptions(user,password,database,timeoutMs,maxReplyBytes);
     var count:int32=0;if(valid){count=capacity;}
     const engine=NewTrustedPoolEngine(database,identitySeed,count,timeoutMs,idleMs,maxReplyBytes);
     var selectedAddress="";var selectedUser="";var selectedDatabase="";var secret="";

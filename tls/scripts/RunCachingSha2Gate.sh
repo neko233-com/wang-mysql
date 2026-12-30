@@ -13,11 +13,11 @@ name = "wang-mysql-sha2-gate"
 version = "0.1.0"
 entry = "Main.wang"
 [dependencies]
-mysql = { git = "https://github.com/neko233-com/wang-mysql", branch = "main" }
-mysql_tls = { git_package = { origin = "https://github.com/neko233-com/wang-mysql", branch = "main", subdir = "tls" } }
+Mysql = { git = "https://github.com/neko233-com/wang-mysql", branch = "main" }
+MysqlTls = { git_package = { origin = "https://github.com/neko233-com/wang-mysql", branch = "main", subdir = "tls" } }
 MANIFEST
-CWANG=0 HOME="$scratch/home" GIT_CONFIG_NOSYSTEM=1 "$compiler" get . --install mysql_tls --commit "$pin" --reachable
-python3 -B -c 'import sys,tomllib; d=tomllib.load(open("wang.lock","rb")); rows={r["name"]:r for r in d["packages"]};assert d["version"]==3 and set(rows)=={"mysql","mysql_tls"} and rows["mysql_tls"]["subdir"]=="tls" and all(r["commit"]==sys.argv[1] and r["git"]=="https://github.com/neko233-com/wang-mysql" for r in rows.values());print("exact cold same-snapshot MySQL root+TLS")' "$pin"
+CWANG=0 HOME="$scratch/home" GIT_CONFIG_NOSYSTEM=1 "$compiler" get . --install MysqlTls --commit "$pin" --reachable
+python3 -B -c 'import sys,tomllib; d=tomllib.load(open("wang.lock","rb")); rows={r["name"]:r for r in d["packages"]};assert d["version"]==3 and set(rows)=={"Mysql","MysqlTls"} and rows["MysqlTls"]["subdir"]=="tls" and all(r["commit"]==sys.argv[1] and r["git"]=="https://github.com/neko233-com/wang-mysql" for r in rows.values());print("exact cold same-snapshot MySQL root+TLS")' "$pin"
 before=$(shasum -a256 wang.lock|cut -d' ' -f1); export GIT_ALLOW_PROTOCOL=none
 env -i CWANG=0 PATH="$scratch/git-only" HOME="$scratch/home" WANG_HOME="$scratch/cache" GIT_ALLOW_PROTOCOL=none GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 "$compiler" check . --ownership
 if [[ "${WANG_GATE_CHECK_ONLY:-0}" != 1 ]]; then

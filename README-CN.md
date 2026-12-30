@@ -129,3 +129,7 @@ CA/名称/密码、独立明文拒绝及确认 typed DECIMAL/BLOB/UTF8 事务。
 可选 [本机有界连接池](pool/README-CN.md)，精确重置数据库与 UTF8、单所有者不透明租约，实际 stock CWANG=0 Linux amd64 目标与 ARM64 MariaDB11.8.10 临时实例；无远程 TLS/生产或多线程承诺。
 
 可选 [TLS 子包](tls/README.md) 已通过内置提供器显式 stock CWANG=0 Linux amd64 目标：独立 SHA2 合成协议21/21，真实隔离 MariaDB11.8.10 TLS1.3 十次新会话、错误信任/密码及明文拒绝、独立精确提交行和清理；Git 可用于获取并核对锁定源码，无外部 C 工具链或 TLS archive。无真实 Oracle、TLS 池、多平台或生产宣称。
+
+## Canonical source / 规范源码
+
+Mac strict retirement compiler19f2689062bb CWANG=0: root ownership clean, 18/18 local synthetic VM actual, optional same-source child graphs ownership clean and pool 2/2 local admission/no replay; 145 compiler API entries regenerated. Use Mysql, MysqlPool, MysqlTls canonical dependency keys and exact root entry `src/Lib.wang`. Historical native/live DB receipts retain their exact source/lock; no new live DB or native claim.

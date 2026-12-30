@@ -7,14 +7,14 @@ legacy weak challenge mechanism, not remote transport security. No TLS pool
 claim until a distinct pool TLS adapter is implemented and proven; the separate TLS child now has actual stock0 provider proof.
 
 ```wang
-import mysql;
-import pool;
-const p=pool.NewLocalNativePool("127.0.0.1:3306",user,password,database,
+import Mysql;
+import MysqlPool;
+const p=MysqlPool.NewLocalNativePool("127.0.0.1:3306",user,password,database,
     identitySeed,4,1500,30000,65536);
 const lease=p.Acquire();
 if(lease.Ok){
     const written=p.ExecutePrepared(lease,"UPDATE items SET score=? WHERE id=?",
-        [mysql.Int64Parameter(7),mysql.Int64Parameter(42)]);
+        [Mysql.Int64Parameter(7),Mysql.Int64Parameter(42)]);
     if(!written.Ok&&written.UnknownOutcome){ /* reconcile, never replay */ }
     p.Release(lease);
 }
@@ -86,3 +86,5 @@ application v3 lock; `WANG_GATE_COMPILE_ONLY=1` stops before database.
 Exact public source `381609fec934305ae151c9325acec0daf19e6703` cold install: two-row root/member v3 lock `27dce8bce2b109832722e4d788904363cb119474a3f2acae640b4949add18348` unchanged after Git-disabled strict ownership5/243/42 and CWANG=0 native Linux amd64 static link (`d356a175fb8209c20694cd3a9f5cf0a4b39dbeefbf3fbc68c232cc0a079ef1e7`, same compiler f53016a). Compile-only was intentional; no second database run.
 
 Historical f53016a WBC auth mock Channel receiver red above is now resolved on exact corrected compiler SHA256 `5ec2fda24322fcf56de649e09d028f6e7f15494f4e92c37be44335e6d8d969b8`: current TlsUpgradeContract WBC1/1 and CachingSha2Tls WBC2/2, strict ownership, no hosted fallback or DB rerun.
+
+Canonical source migration checked under CWANG=0 strict19f primary local root/child graph; historical live DB/native receipts are version-bound, not current peer qualification.

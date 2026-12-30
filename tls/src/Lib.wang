@@ -1,56 +1,56 @@
 // Optional MySQL/TLS adapter. The root owns MySQL packets, SSLRequest and
 // authentication; the core optional tlsraw package owns shared TLS transport.
-import mysql;
-import tlsraw;
-class SecureTransport implements mysql.BoundedTransport {
-    Pipe:tlsraw.Pipe;
-    fn ReadExact(count:int32,deadline:int64) -> mysql.TransportRead {
+import Mysql;
+import TlsRaw;
+class SecureTransport implements Mysql.BoundedTransport {
+    Pipe:TlsRaw.Pipe;
+    fn ReadExact(count:int32,deadline:int64) -> Mysql.TransportRead {
         if (self.Pipe.IsVerified()) {
             const result=self.Pipe.ReadExact(count,deadline);
-            return new mysql.TransportRead { Ok:result.Ok, Error:result.Error, Data:result.Data };
+            return new Mysql.TransportRead { Ok:result.Ok, Error:result.Error, Data:result.Data };
         }
         const result=self.Pipe.ReadPlainPrelude(count,deadline);
-        return new mysql.TransportRead { Ok:result.Ok, Error:result.Error, Data:result.Data };
+        return new Mysql.TransportRead { Ok:result.Ok, Error:result.Error, Data:result.Data };
     }
-    fn WriteAll(data:bytes,deadline:int64) -> mysql.TransportWrite {
+    fn WriteAll(data:bytes,deadline:int64) -> Mysql.TransportWrite {
         if (self.Pipe.IsVerified()) {
             const result=self.Pipe.WriteAll(data,deadline);
-            return new mysql.TransportWrite { Ok:result.Ok, Error:result.Error };
+            return new Mysql.TransportWrite { Ok:result.Ok, Error:result.Error };
         }
         // Only this exact protocol-4.1 SSLRequest may cross plaintext:
         // packet length 32, sequence 1, CLIENT_SSL and fixed capability
         // prefix, packet cap/charset and reserved zero bytes. No credentials.
         var zeros=""; for i in 0..23 { zeros+="00"; }
         if (Crypto.HexEncode(data)!="200000010daa0800000010002d"+zeros) {
-            self.Pipe.Close(); return new mysql.TransportWrite { Ok:false, Error:"plaintext_mysql_write_rejected" };
+            self.Pipe.Close(); return new Mysql.TransportWrite { Ok:false, Error:"plaintext_mysql_write_rejected" };
         }
         const result=self.Pipe.WritePlainPrelude(data,deadline);
-        return new mysql.TransportWrite { Ok:result.Ok, Error:result.Error };
+        return new Mysql.TransportWrite { Ok:result.Ok, Error:result.Error };
     }
-    fn UpgradeTls(deadline:int64) -> mysql.TransportWrite {
+    fn UpgradeTls(deadline:int64) -> Mysql.TransportWrite {
         const result=self.Pipe.Upgrade(deadline);
-        return new mysql.TransportWrite { Ok:result.Ok, Error:result.Error };
+        return new Mysql.TransportWrite { Ok:result.Ok, Error:result.Error };
     }
     fn Close() { self.Pipe.Close(); }
 }
 // Explicit numeric endpoint, independent trusted DNS/IP SAN and one DER CA.
 // Root AuthenticateNative sends the fixed SSLRequest and waits for verified
 // TLS before constructing any authentication material.
-pub fn ConnectTlsNative(address:string,trustedName:string,caDer:bytes,user:string,password:string,database:string,timeoutMs:int32,maxReplyBytes:int32) -> mysql.BoundedSession {
-    if (!mysql.ValidBoundedOptions(user,password,database,timeoutMs,maxReplyBytes)) { return mysql.ClosedBoundedSession("invalid_tls_connect_options"); }
+pub fn ConnectTlsNative(address:string,trustedName:string,caDer:bytes,user:string,password:string,database:string,timeoutMs:int32,maxReplyBytes:int32) -> Mysql.BoundedSession {
+    if (!Mysql.ValidBoundedOptions(user,password,database,timeoutMs,maxReplyBytes)) { return Mysql.ClosedBoundedSession("invalid_tls_connect_options"); }
     const deadline=Time.NowUs()+(timeoutMs as int64)*1000;
-    const pipe=tlsraw.Open(address,trustedName,caDer,deadline);
-    if (!pipe.IsOpen()) { return mysql.ClosedBoundedSession(pipe.LastError()); }
-    const session=new mysql.BoundedSession { Transport:new SecureTransport { Pipe:pipe }, Connected:true, State:"handshake", Error:"", TimeoutMs:timeoutMs, Limit:maxReplyBytes, Remaining:maxReplyBytes, DeadlineUs:deadline };
+    const pipe=TlsRaw.Open(address,trustedName,caDer,deadline);
+    if (!pipe.IsOpen()) { return Mysql.ClosedBoundedSession(pipe.LastError()); }
+    const session=new Mysql.BoundedSession { Transport:new SecureTransport { Pipe:pipe }, Connected:true, State:"handshake", Error:"", TimeoutMs:timeoutMs, Limit:maxReplyBytes, Remaining:maxReplyBytes, DeadlineUs:deadline };
     session.AuthenticateNative(user,password,database,true);
     return session;
 }
 
 // @api Connect to an explicit trusted TLS endpoint using modern caching_sha2_password; no plaintext/RSA fallback. | 使用现代 caching_sha2_password 连接显式可信 TLS 端点，不回退明文或 RSA。
-pub fn ConnectTlsCachingSha2(address:string,trustedName:string,caDer:bytes,user:string,password:string,database:string,timeoutMs:int32,maxReplyBytes:int32)->mysql.BoundedSession{
-    if(!mysql.ValidCachingSha2Options(user,password,database,timeoutMs,maxReplyBytes)){return mysql.ClosedBoundedSession("invalid_tls_connect_options");}
-    const deadline=Time.NowUs()+(timeoutMs as int64)*1000;const pipe=tlsraw.Open(address,trustedName,caDer,deadline);
-    if(!pipe.IsOpen()){return mysql.ClosedBoundedSession(pipe.LastError());}
-    const session=new mysql.BoundedSession{Transport:new SecureTransport{Pipe:pipe},Connected:true,State:"handshake",Error:"",TimeoutMs:timeoutMs,Limit:maxReplyBytes,Remaining:maxReplyBytes,DeadlineUs:deadline};
+pub fn ConnectTlsCachingSha2(address:string,trustedName:string,caDer:bytes,user:string,password:string,database:string,timeoutMs:int32,maxReplyBytes:int32)->Mysql.BoundedSession{
+    if(!Mysql.ValidCachingSha2Options(user,password,database,timeoutMs,maxReplyBytes)){return Mysql.ClosedBoundedSession("invalid_tls_connect_options");}
+    const deadline=Time.NowUs()+(timeoutMs as int64)*1000;const pipe=TlsRaw.Open(address,trustedName,caDer,deadline);
+    if(!pipe.IsOpen()){return Mysql.ClosedBoundedSession(pipe.LastError());}
+    const session=new Mysql.BoundedSession{Transport:new SecureTransport{Pipe:pipe},Connected:true,State:"handshake",Error:"",TimeoutMs:timeoutMs,Limit:maxReplyBytes,Remaining:maxReplyBytes,DeadlineUs:deadline};
     session.AuthenticateCachingSha2Tls(user,password,database);return session;
 }

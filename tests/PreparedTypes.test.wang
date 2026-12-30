@@ -1,4 +1,4 @@
-import "../src/lib.wang" as mysql;
+import "../src/Lib.wang" as Mysql;
 fn Field(value:string) -> string {
     const n=Bytes.New(1); n[0]=value.AsBytes().Len(); return Crypto.HexEncode(n)+Crypto.HexEncode(value);
 }
@@ -11,33 +11,33 @@ fn Metadata(name:string,kind:int32,flags:int32,charset:int32,length:int64,scale:
 fn LengthText(value:string) -> string { const n=Bytes.New(1); n[0]=value.AsBytes().Len(); return Crypto.HexEncode(n)+Crypto.HexEncode(value); }
 @Test
 fn DecimalAndRawBinaryPreserveTypePrecisionScaleAndBytes() {
-    var columns:List<mysql.PreparedColumn> = List.New();
-    const decimal=mysql.DecodePreparedColumn(Metadata("d",246,0,63,12,2)); Assert(decimal.Ok); AssertEq(decimal.Column.Precision,10); AssertEq(decimal.Column.Scale,2); columns.Push(decimal.Column);
-    const u=mysql.DecodePreparedColumn(Metadata("u",246,32,63,7,2)); Assert(u.Ok); AssertEq(u.Column.Precision,6); columns.Push(u.Column);
-    const fraction=mysql.DecodePreparedColumn(Metadata("f",246,0,63,5,3)); Assert(fraction.Ok); columns.Push(fraction.Column);
-    const raw=mysql.DecodePreparedColumn(Metadata("raw",252,16,63,65535,0)); Assert(raw.Ok); columns.Push(raw.Column); columns.Push(raw.Column); columns.Push(raw.Column);
+    var columns:List<Mysql.PreparedColumn> = List.New();
+    const decimal=Mysql.DecodePreparedColumn(Metadata("d",246,0,63,12,2)); Assert(decimal.Ok); AssertEq(decimal.Column.Precision,10); AssertEq(decimal.Column.Scale,2); columns.Push(decimal.Column);
+    const u=Mysql.DecodePreparedColumn(Metadata("u",246,32,63,7,2)); Assert(u.Ok); AssertEq(u.Column.Precision,6); columns.Push(u.Column);
+    const fraction=Mysql.DecodePreparedColumn(Metadata("f",246,0,63,5,3)); Assert(fraction.Ok); columns.Push(fraction.Column);
+    const raw=Mysql.DecodePreparedColumn(Metadata("raw",252,16,63,65535,0)); Assert(raw.Ok); columns.Push(raw.Column); columns.Push(raw.Column); columns.Push(raw.Column);
     const data=Crypto.HexDecodeBytes("0080"+LengthText("-12345678.90")+LengthText("9999.00")+LengthText("0.123")+"0300ff7800");
-    const row=mysql.DecodePreparedTypedRow(data,columns); Assert(row.Ok); AssertEq(row.Values.Len(),6);
+    const row=Mysql.DecodePreparedTypedRow(data,columns); Assert(row.Ok); AssertEq(row.Values.Len(),6);
     AssertEq(row.Values.Get(0).Kind,"decimal"); AssertEq(row.Values.Get(0).Text,"-12345678.90"); AssertEq(row.Values.Get(1).Text,"9999.00"); AssertEq(row.Values.Get(2).Text,"0.123");
     AssertEq(row.Values.Get(3).Kind,"bytes"); AssertEq(Crypto.HexEncode(row.Values.Get(3).Data),"00ff78"); AssertEq(row.Values.Get(4).Kind,"bytes"); AssertEq(row.Values.Get(4).Data.Len(),0); AssertEq(row.Values.Get(5).Kind,"null");
-    const legacy=mysql.DecodePreparedRow(data,columns); Assert(legacy.Ok); AssertEq(Json.AsString(legacy.Values.Get(0)),"-12345678.90"); AssertEq(Json.AsString(legacy.Values.Get(3)),"00ff78"); AssertEq(Json.Type(legacy.Values.Get(5)),"null");
-    const encoded=mysql.BuildPreparedExecute(1,[mysql.DecimalParameter("-123.40",5,2),mysql.BytesParameter(Crypto.HexDecodeBytes("00ff78"))]);
+    const legacy=Mysql.DecodePreparedRow(data,columns); Assert(legacy.Ok); AssertEq(Json.AsString(legacy.Values.Get(0)),"-12345678.90"); AssertEq(Json.AsString(legacy.Values.Get(3)),"00ff78"); AssertEq(Json.Type(legacy.Values.Get(5)),"null");
+    const encoded=Mysql.BuildPreparedExecute(1,[Mysql.DecimalParameter("-123.40",5,2),Mysql.BytesParameter(Crypto.HexDecodeBytes("00ff78"))]);
     Assert(encoded.Ok); Assert(encoded.Hex.EndsWith("f600fc00"+LengthText("-123.40")+"0300ff78"));
 }
 @Test
 fn DecimalAndRawBinaryRejectMalformedOrOverLimitWithoutCoercion() {
-    for value in ["1e2","+1.00","1.0","01.00","1.000","1000.00","-","1.",""] { Assert(!mysql.BuildPreparedExecute(0,[mysql.DecimalParameter(value,5,2)]).Ok); }
-    Assert(!mysql.BuildPreparedExecute(0,[mysql.DecimalParameter("0",0,0)]).Ok);
-    Assert(!mysql.BuildPreparedExecute(0,[mysql.DecimalParameter("0.1",1,2)]).Ok);
-    Assert(!mysql.BuildPreparedExecute(0,[mysql.BytesParameter(Bytes.New(65537))]).Ok);
-    for length in [0,1,68] { Assert(!mysql.DecodePreparedColumn(Metadata("d",246,0,63,length,2)).Ok); }
-    Assert(!mysql.DecodePreparedColumn(Metadata("d",246,0,45,12,2)).Ok);
-    Assert(!mysql.DecodePreparedColumn(Metadata("d",246,0,63,41,39)).Ok);
-    var dec:List<mysql.PreparedColumn> = List.New(); dec.Push(mysql.DecodePreparedColumn(Metadata("d",246,32,63,7,2)).Column);
+    for value in ["1e2","+1.00","1.0","01.00","1.000","1000.00","-","1.",""] { Assert(!Mysql.BuildPreparedExecute(0,[Mysql.DecimalParameter(value,5,2)]).Ok); }
+    Assert(!Mysql.BuildPreparedExecute(0,[Mysql.DecimalParameter("0",0,0)]).Ok);
+    Assert(!Mysql.BuildPreparedExecute(0,[Mysql.DecimalParameter("0.1",1,2)]).Ok);
+    Assert(!Mysql.BuildPreparedExecute(0,[Mysql.BytesParameter(Bytes.New(65537))]).Ok);
+    for length in [0,1,68] { Assert(!Mysql.DecodePreparedColumn(Metadata("d",246,0,63,length,2)).Ok); }
+    Assert(!Mysql.DecodePreparedColumn(Metadata("d",246,0,45,12,2)).Ok);
+    Assert(!Mysql.DecodePreparedColumn(Metadata("d",246,0,63,41,39)).Ok);
+    var dec:List<Mysql.PreparedColumn> = List.New(); dec.Push(Mysql.DecodePreparedColumn(Metadata("d",246,32,63,7,2)).Column);
     for value in ["-1.00","1.2","1.000","10000.00","0.0x","1e+2",""] {
-        const row=mysql.DecodePreparedTypedRow(Crypto.HexDecodeBytes("0000"+LengthText(value)),dec); Assert(!row.Ok && row.Values.Len()==0);
+        const row=Mysql.DecodePreparedTypedRow(Crypto.HexDecodeBytes("0000"+LengthText(value)),dec); Assert(!row.Ok && row.Values.Len()==0);
     }
-    var blobs:List<mysql.PreparedColumn> = List.New(); blobs.Push(mysql.DecodePreparedColumn(Metadata("b",253,128,63,2,0)).Column);
-    for hex in ["00000300ff78","000002ff","00000200ff00","0000fb"] { const row=mysql.DecodePreparedTypedRow(Crypto.HexDecodeBytes(hex),blobs); Assert(!row.Ok && row.Values.Len()==0); }
-    const okay=mysql.DecodePreparedTypedRow(Crypto.HexDecodeBytes("00000200ff"),blobs); Assert(okay.Ok); AssertEq(Crypto.HexEncode(okay.Values.Get(0).Data),"00ff");
+    var blobs:List<Mysql.PreparedColumn> = List.New(); blobs.Push(Mysql.DecodePreparedColumn(Metadata("b",253,128,63,2,0)).Column);
+    for hex in ["00000300ff78","000002ff","00000200ff00","0000fb"] { const row=Mysql.DecodePreparedTypedRow(Crypto.HexDecodeBytes(hex),blobs); Assert(!row.Ok && row.Values.Len()==0); }
+    const okay=Mysql.DecodePreparedTypedRow(Crypto.HexDecodeBytes("00000200ff"),blobs); Assert(okay.Ok); AssertEq(Crypto.HexEncode(okay.Values.Get(0).Data),"00ff");
 }
