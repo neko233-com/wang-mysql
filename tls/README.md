@@ -143,3 +143,5 @@ Go, OpenSSL, Docker and test inspection tools are test dependencies, never
 required by ordinary Wang application compilation.
 
 Canonical source migration checked under CWANG=0 strict19f primary local root/child graph; historical live DB/native receipts are version-bound, not current peer qualification.
+
+Exact canonical installed public source dd07b34505df66126bf9314dad8a6205e20f7c27 three-row v3 lock 6497c23ae849306dd238c6a3daaf52f149e75645a9ac0485eb1d9fd85fbb01b0 (unchanged), strict 7 modules/266 functions/46 structs ownership clean with Git-only PATH and CWANG=0 retirement compiler19f2689. TLS API regenerated from locked alias. No actual database contact.
